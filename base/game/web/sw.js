@@ -1,6 +1,6 @@
 /* Art Block Puzzle — service worker (app-shell cache, offline play) */
 'use strict';
-const CACHE = 'abp-v2';
+const CACHE = 'abp-v3';
 const ASSETS = [
   './', './index.html', './style.css', './config.js',
   './js/rng.js', './js/art.js', './js/game.js', './js/meta.js',

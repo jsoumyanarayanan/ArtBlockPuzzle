@@ -334,6 +334,7 @@ function startChallenge(ch) {
 async function startDescriptor(desc, opts = {}) {
   if (!desc || !desc.img) return;
   G.level = desc;
+  G.img = desc.img;
   G.mode = desc.mode || 'campaign';
   G.levelIndex = (desc.meta && desc.meta.index !== undefined) ? desc.meta.index : -1;
   G.tiles = []; G.grid = []; G.won = false; G.failed = false;
