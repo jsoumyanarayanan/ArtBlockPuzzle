@@ -29,6 +29,7 @@ const Meta = (() => {
     settings: { haptics: true, sfx: true, reducedMotion: false, colorBlind: false, quality: 'auto' },
     diag: [],
     lastPlayTs: 0,
+    playSeconds: 0,
     reviewAsked: false,
     shareToday: {},                    // date -> count (soft cap awareness)
   });
@@ -818,8 +819,10 @@ const Meta = (() => {
     }
     if (r.mode === 'daily') addPoints(CONFIG.points.dailyBonus);
     save.playSeconds = (save.playSeconds || 0) + (r.time || 0);
+    const hintsUsed = Math.max(0, (g.hintsMax || 0) - (g.hints || 0));
+    save.totals.hintsUsed = (save.totals.hintsUsed || 0) + hintsUsed;
     check('win', {
-      mode: r.mode, moves: r.moves, par: r.par, hintsUsed: g.hintsMax - g.hints,
+      mode: r.mode, moves: r.moves, par: r.par, hintsUsed,
       challengeWon,
     });
     if (r.mode === 'quad') check('win', { mode: 'quad' });

@@ -7,6 +7,12 @@ node_modules/
 # analysis leftovers (not part of the game)
 extracted/
 
+# signing secrets — NEVER commit these
+**/keystore.properties
+**/release.keystore
+*.jks
+*.keystore
+
 # OS / editor
 Thumbs.db
 .DS_Store

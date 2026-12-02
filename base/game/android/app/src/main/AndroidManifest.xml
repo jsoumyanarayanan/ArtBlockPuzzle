@@ -38,4 +38,6 @@
     <!-- Permissions -->
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Haptic feedback (navigator.vibrate) — goal 23 -->
+    <uses-permission android:name="android.permission.VIBRATE" />
 </manifest>

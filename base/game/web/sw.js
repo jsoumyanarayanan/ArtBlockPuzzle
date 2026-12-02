@@ -1,32 +1,89 @@
-/* Art Block Puzzle — service worker (app-shell cache, offline play) */
+/* =========================================================================
+   Art Block Puzzle — service worker
+   Offline-first app shell. ONE place to bump on deploy: BUILD below.
+   Shell assets are cache-first (precached, URLs match index.html exactly).
+   Level JSON/images are network-first so new content wins, cached for offline.
+   ========================================================================= */
 'use strict';
-const CACHE = 'abp-v3';
-const ASSETS = [
-  './', './index.html', './style.css', './config.js',
-  './js/rng.js', './js/art.js', './js/game.js', './js/meta.js',
-  './manifest.webmanifest', './icon.svg',
+
+const BUILD = '10';                 // bump this on every deploy
+const CACHE = 'abp-shell-' + BUILD;
+
+/* App shell — these URLs must match exactly what index.html requests
+   (no ?v= query strings anymore, so precache hits on offline load). */
+const SHELL = [
+  './',
+  './index.html',
+  './style.css',
+  './config.js',
+  './manifest.webmanifest',
+  './icon.svg',
+  './icons/icon-192.png',
+  './icons/icon-512.png',
+  './icons/icon-512-any.png',
+  './icons/apple-touch-180.png',
+  './icons/favicon-32.png',
+  './js/rng.js',
+  './js/art.js',
+  './js/game.js',
+  './js/meta.js',
   './levels/manifest.json',
 ];
 
 self.addEventListener('install', e => {
-  e.waitUntil(caches.open(CACHE).then(c => c.addAll(ASSETS)).then(() => self.skipWaiting()));
+  e.waitUntil(
+    caches.open(CACHE)
+      // addAll is atomic; use individual puts so one missing asset can't abort install
+      .then(c => Promise.all(SHELL.map(u => c.add(u).catch(() => {}))))
+      .then(() => self.skipWaiting())
+  );
 });
+
 self.addEventListener('activate', e => {
-  e.waitUntil(caches.keys().then(keys =>
-    Promise.all(keys.filter(k => k !== CACHE).map(k => caches.delete(k))))
-    .then(() => self.clients.claim()));
+  e.waitUntil(
+    caches.keys()
+      .then(keys => Promise.all(keys.filter(k => k !== CACHE).map(k => caches.delete(k))))
+      .then(() => self.clients.claim())
+  );
 });
+
+self.addEventListener('message', e => {
+  if (e.data === 'skipWaiting') self.skipWaiting();
+});
+
 self.addEventListener('fetch', e => {
-  const url = new URL(e.request.url);
-  if (e.request.method !== 'GET' || url.origin !== location.origin) return;
-  // network-first for level JSON/images so updates win; cache fallback offline
+  const req = e.request;
+  if (req.method !== 'GET') return;
+  const url = new URL(req.url);
+  if (url.origin !== location.origin) return;   // never touch cross-origin (CDN levels etc.)
+
+  const isLevel = url.pathname.includes('/levels/');
+
+  if (isLevel) {
+    // network-first: fresh content wins, fall back to cache offline
+    e.respondWith(
+      fetch(req).then(res => {
+        if (res && res.ok) {
+          const clone = res.clone();
+          caches.open(CACHE).then(c => c.put(req, clone));
+        }
+        return res;
+      }).catch(() => caches.match(req))
+    );
+    return;
+  }
+
+  // app shell: cache-first, then network, with index.html as navigation fallback
   e.respondWith(
-    fetch(e.request).then(res => {
-      if (res.ok && (url.pathname.includes('/levels/') || url.pathname.endsWith('.json'))) {
+    caches.match(req).then(hit => hit || fetch(req).then(res => {
+      if (res && res.ok) {
         const clone = res.clone();
-        caches.open(CACHE).then(c => c.put(e.request, clone));
+        caches.open(CACHE).then(c => c.put(req, clone));
       }
       return res;
-    }).catch(() => caches.match(e.request).then(r => r || caches.match('./index.html')))
+    }).catch(() => {
+      if (req.mode === 'navigate') return caches.match('./index.html');
+      return Response.error();
+    }))
   );
 });

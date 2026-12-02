@@ -99,7 +99,8 @@ const springOwners = [];
 const Perf = {
   fpsAcc: 0, fpsN: 0, lowT: 0, low: false,
   batteryLow: false,
-  reduced() { return CONFIG.reducedMotion || this.low || this.batteryLow; },
+  osReduced: false,
+  reduced() { return CONFIG.reducedMotion || this.osReduced || this.low || this.batteryLow; },
   particleMul() { return this.reduced() ? .3 : CONFIG.particleScale; },
   frame(now) {
     const dt = Math.min(.1, (now - (this._last || now)) / 1000); this._last = now;
@@ -122,8 +123,21 @@ const Perf = {
 try {
   if (navigator.getBattery) navigator.getBattery().then(b => {
     const up = () => { Perf.batteryLow = b.level < .2 && !b.charging; };
-    b.addEventListener('levelchange', up); up();
+    b.addEventListener('levelchange', up);
+    b.addEventListener('chargingchange', up); up();
   });
+} catch (e) {}
+/* honor the OS "reduce motion" accessibility setting (goal 27) */
+try {
+  const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
+  Perf.osReduced = mq.matches;
+  (mq.addEventListener ? mq.addEventListener.bind(mq, 'change') : mq.addListener.bind(mq))(e => { Perf.osReduced = e.matches; });
+} catch (e) {}
+/* low-end device detection -> start in performance mode (goal 29) */
+try {
+  const mem = navigator.deviceMemory || 4;
+  const cores = navigator.hardwareConcurrency || 4;
+  if (mem <= 2 || cores <= 2) { Perf.low = true; Perf.lowEnd = true; }
 } catch (e) {}
 
 /* ---------------- game state ---------------- */
@@ -444,6 +458,19 @@ function cellAt(px, py) {
   if (Math.hypot(px - c.x, py - c.y) > board.cell * 1.05) return null;
   return { gx, gy };
 }
+/* Drop-only hit test: clamps a release up to one cell outside the board onto
+   the nearest edge cell, so a near-miss lands instead of springing home.
+   Returns null only when released well off the board. */
+function dropCellAt(px, py) {
+  if (!G.level || !board.cell) return null;
+  const gw = G.level.gridWidth, gh = G.level.gridHeight;
+  let gx = Math.floor((px - board.x) / board.cell);
+  let gy = Math.floor((py - board.y) / board.cell);
+  if (gx < -1 || gy < -1 || gx > gw || gy > gh) return null;   // far outside -> home
+  gx = Math.max(0, Math.min(gw - 1, gx));
+  gy = Math.max(0, Math.min(gh - 1, gy));
+  return { gx, gy };
+}
 
 /* ---------------- ambient background ---------------- */
 function buildAmbient() {
@@ -512,7 +539,9 @@ function computeFamilies() {
   return { fams, adjPairs };
 }
 let _fams = new Map();
-function refreshFamilies() { _fams = computeFamilies(); }
+// computeFamilies() returns { fams, adjPairs }; _fams must hold the Map, not
+// the wrapper object, or _fams.get(...) throws the instant a move merges.
+function refreshFamilies() { _fams = computeFamilies().fams; }
 
 /* unpin tiles that gained a correct neighbor */
 function unpinCheck() {
@@ -880,22 +909,30 @@ function resetLevel() {
 
 function doSwap(a, b, opts = {}) {
   const countMove = opts.countMove !== false;
-  if (!countMove) G.__adjBefore = adjSnapshot();
-  else {
-    G.__adjBefore = adjSnapshot();
+  // error-proofing: never act on missing/duplicate refs, and never swap a
+  // tile that is not currently sitting on the cell we think it is (a stale
+  // reference from an interrupted animation would corrupt the grid).
+  if (!a || !b || a === b) return;
+  if (!G.grid[a.gy] || !G.grid[b.gy]) return;
+  if (G.grid[a.gy][a.gx] !== a || G.grid[b.gy][b.gx] !== b) return;
+  G.__adjBefore = adjSnapshot();
+  if (countMove) {
     snapshot();
     G.moves++;
     G.ghost.push([a.gx, a.gy, b.gx, b.gy]);
     if (G.ghost.length > 400) G.ghost.shift();
     if (!G.timerOn) { G.timerOn = true; G.startTime = performance.now() - G.elapsed * 1000; }
-    if (countMove && window.Meta && Meta.onMove) Meta.onMove();
+    if (window.Meta && Meta.onMove) Meta.onMove();
   }
-  swapTilesNow(a, b);
+  G.busy = true;                       // lock input for the entire swap→resolve cycle
+  swapTilesNow(a, b, () => { G.busy = false; });
   if (countMove) { updateHUD(); checkMoveLimit(); }
 }
 
-/* animate the position swap (grid refs already updated by caller path) */
-function swapTilesNow(a, b) {
+/* animate the position swap (grid refs already updated here).
+   onDone (optional) runs after the board is resolved — used to release the
+   input lock. Shuffle/ghost callers pass none and manage their own lock. */
+function swapTilesNow(a, b, onDone) {
   G.grid[a.gy][a.gx] = b; G.grid[b.gy][b.gx] = a;
   const ax = a.gx, ay = a.gy;
   a.gx = b.gx; a.gy = b.gy; b.gx = ax; b.gy = ay;
@@ -910,7 +947,7 @@ function swapTilesNow(a, b) {
     b.px = b0x + (cb.x - b0x) * e; b.py = b0y + (cb.y - b0y) * e - h;
   }, () => {
     a.px = ca.x; a.py = ca.y; b.px = cb.x; b.py = cb.y;
-    afterSwap();
+    try { afterSwap(); } finally { if (onDone) onDone(); }
   });
   [a, b].forEach((t, i) => setTimeout(() => {
     tween(140, p => { t.scale = 1 - Math.sin(p * Math.PI) * .12; }, () => { t.scale = 1; }, Ease.outCubic);
@@ -1103,7 +1140,13 @@ canvas.addEventListener('pointerup', e => {
   if (!G.drag || e.pointerId !== G.drag.id) return;
   const d = G.drag, t = d.tile;
   G.drag = null; G.hoverCell = null;
-  const cell = cellAt(t.px, t.py - t.lift);
+  // Decide the drop from the tile's intended CENTER (release point minus the
+  // grab offset), not the eased visual px which lags behind a fast flick.
+  const cx = e.clientX - d.offX, cy = e.clientY - d.offY;
+  // clamped drop test from the release center; falls back to the visual
+  // position only if the finger data is unavailable.
+  let cell = dropCellAt(cx, cy);
+  if (!cell) cell = dropCellAt(t.px, t.py - t.lift);
   tween(220, p => { t.scale = (1 + Ease.outBack(p) * .09) * (1 - p * .09); t.lift = (1 - p) * 10; t.tilt *= (1 - p); }, () => { t.scale = 1; t.lift = 0; t.tilt = 0; });
   if (cell) {
     const occupant = G.grid[cell.gy][cell.gx];
@@ -1480,6 +1523,17 @@ function roundRect(x, y, w, h, r) {
 /* ---------------- main loop ---------------- */
 let last = performance.now();
 function loop(now) {
+  try {
+    loopBody(now);
+  } catch (err) {
+    // Never let a single frame's exception kill the render loop (that is what
+    // freezes tiles mid-move). Log it, recover interactivity, keep animating.
+    try { if (window.Meta && Meta.Telemetry) Meta.Telemetry.log('loop: ' + (err && err.message || err)); } catch (e) {}
+    G.busy = false; G.drag = null; G.hoverCell = null;
+  }
+  requestAnimationFrame(loop);
+}
+function loopBody(now) {
   const rawDt = Perf.frame(now);
   let dt = rawDt * G.timeScale;
   if (G.slowT > 0) { G.slowT -= rawDt; if (G.slowT <= 0) G.timeScale = 1; }
@@ -1516,7 +1570,6 @@ function loop(now) {
   }
   G.dt = rawDt;
   draw();
-  requestAnimationFrame(loop);
 }
 
 function endSprint() {

@@ -1,0 +1,68 @@
+name: Android release build
+
+# Builds a signed AAB (for Play) and APK (for direct install).
+# Trigger by pushing a tag like v1.0.1, or run manually.
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: base/game
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install web deps
+        run: npm ci || npm install
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Sync web assets into the Android project
+        run: npx cap sync android
+
+      - name: Write signing config from secrets
+        working-directory: base/game/android
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          echo "$KEYSTORE_B64" | base64 -d > release.keystore
+          cat > keystore.properties <<EOF
+          storeFile=release.keystore
+          storePassword=$STORE_PASSWORD
+          keyAlias=$KEY_ALIAS
+          keyPassword=$KEY_PASSWORD
+          EOF
+
+      - name: Build signed AAB + APK
+        working-directory: base/game/android
+        run: ./gradlew bundleRelease assembleRelease --no-daemon
+
+      - name: Clean up secrets
+        if: always()
+        working-directory: base/game/android
+        run: rm -f release.keystore keystore.properties
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: artblockpuzzle-release
+          path: |
+            base/game/android/app/build/outputs/bundle/release/*.aab
+            base/game/android/app/build/outputs/apk/release/*.apk
+          if-no-files-found: error
