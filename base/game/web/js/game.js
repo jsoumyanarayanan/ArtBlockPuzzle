@@ -91,7 +91,7 @@ const Ease = {
 const tweens = [];
 function tween(dur, update, done, ease = Ease.outCubic) {
   if (CONFIG.reducedMotion) dur = Math.min(dur, 120);
-  tweens.push({ start: performance.now() / 1000, dur, update, done, ease });
+  tweens.push({ start: performance.now() / 1000, dur: dur / 1000, update, done, ease });
 }
 const springOwners = [];
 
@@ -1051,6 +1051,12 @@ function replayingReset() {
 }
 
 /* ---------------- input ---------------- */
+function tileHome(t) {
+  const c = cellCenter(t.gx, t.gy);
+  const x0 = t.px, y0 = t.py;
+  tween(200, p => { const e2 = Ease.outBack(p); t.px = x0 + (c.x - x0) * e2; t.py = y0 + (c.y - y0) * e2; },
+    () => { t.px = c.x; t.py = c.y; });
+}
 function tileAt(px, py) {
   let best = null, bd = 1e9;
   for (const t of G.tiles) {
@@ -1104,10 +1110,7 @@ canvas.addEventListener('pointerup', e => {
     if (occupant && occupant !== t) {
       if (occupant.pinned) {
         // can't swap with a pinned tile — spring home
-        const c = cellCenter(t.gx, t.gy);
-        const x0 = t.px, y0 = t.py;
-        tween(200, p => { const e2 = Ease.outBack(p); t.px = x0 + (c.x - x0) * e2; t.py = y0 + (c.y - y0) * e2; },
-          () => { t.px = c.x; t.py = c.y; });
+        tileHome(t);
         floater(t.px, t.py - board.cell, 'Pinned', '#ffb0a0', 14);
         HAPTIC.deny();
         return;
@@ -1116,20 +1119,19 @@ canvas.addEventListener('pointerup', e => {
       HAPTIC.drop();
       return;
     } else if (occupant === t) {
-      const c = cellCenter(t.gx, t.gy);
-      const x0 = t.px, y0 = t.py;
-      tween(200, p => { const e2 = Ease.outBack(p); t.px = x0 + (c.x - x0) * e2; t.py = y0 + (c.y - y0) * e2; });
+      tileHome(t);
       AudioFX.drop(); HAPTIC.drop();
       return;
     }
   }
-  const c = cellCenter(t.gx, t.gy);
-  const x0 = t.px, y0 = t.py;
-  tween(200, p => { const e2 = Ease.outBack(p); t.px = x0 + (c.x - x0) * e2; t.py = y0 + (c.y - y0) * e2; },
-    () => { t.px = c.x; t.py = c.y; });
+  tileHome(t);
   AudioFX.drop(); HAPTIC.drop();
 });
-canvas.addEventListener('pointercancel', () => { G.drag = null; G.hoverCell = null; });
+canvas.addEventListener('pointercancel', () => {
+  const d = G.drag;
+  G.drag = null; G.hoverCell = null;
+  if (d && d.tile && !G.won && !G.failed) tileHome(d.tile);
+});
 
 /* ---------------- HUD ---------------- */
 function fmtTime(s) {
@@ -1499,6 +1501,18 @@ function loop(now) {
     const p = Math.min(1, Math.max(0, (nowSec - tw.start) / tw.dur));
     tw.update(tw.ease ? tw.ease(p) : p);
     if (p >= 1) { tweens.splice(i, 1); if (tw.done) tw.done(); }
+  }
+  // stray-tile watchdog: recover tiles left off-board (cancelled gestures, etc.)
+  if (G.level && !G.busy && !G.won && !G.failed && board) {
+    for (const t of G.tiles) {
+      if (G.drag && G.drag.tile === t) continue;
+      const c = cellCenter(t.gx, t.gy);
+      const dist = Math.hypot(t.px - c.x, t.py - c.y);
+      if (dist > board.cell * 1.6) {
+        if (!t.__stray) t.__stray = nowSec;
+        else if (nowSec - t.__stray > 1.2) { t.__stray = 0; tileHome(t); }
+      } else t.__stray = 0;
+    }
   }
   G.dt = rawDt;
   draw();
