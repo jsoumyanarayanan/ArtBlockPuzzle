@@ -1,0 +1,13 @@
+# dependencies / build output
+node_modules/
+**/build/
+**/.gradle/
+**/android/app/src/main/assets/public/
+
+# analysis leftovers (not part of the game)
+extracted/
+
+# OS / editor
+Thumbs.db
+.DS_Store
+*.log

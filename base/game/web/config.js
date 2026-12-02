@@ -1,0 +1,70 @@
+/* =========================================================================
+   Art Block Puzzle — config & feature flags
+   Everything tunable lives here. Remote content hook is intentionally
+   inert until a manifest URL is provided (see REMOTE_LEVELS below).
+   ========================================================================= */
+'use strict';
+
+const CONFIG = {
+  version: 2,
+
+  /* ---- economy ---- */
+  points: {
+    mergeBase: { 0: 10, 1: 30, 2: 80, 3: 200 },   // tier -> base points
+    comboStep: 0.5,                               // +50% per combo step, cap below
+    comboMaxMult: 4,
+    winBonus: 50,
+    dailyBonus: 100,
+    challengeBonus: 75,
+    sprintPerSolve: 40,
+    quadBonus: 300,
+    shareBonus: 25,                               // awarded once per share sheet
+    streakDayBonus: 20,                           // x streak day
+    freezeCost: 50,
+    loginCalendar: [10, 15, 20, 30, 40, 60, 100], // 7-day login rewards
+  },
+
+  /* ---- ads / monetization ----
+     Core-game build: intentionally empty. If interstitials or IAP are
+     added later, wire them here behind these flags. */
+  monetization: { enabled: false, interstitialEveryLevels: 3, removeAdsSku: '' },
+
+  /* ---- remote level drops (PENDING FEATURE) ----
+     Point remoteLevelsUrl at a static JSON manifest:
+       [{ "id":"...", "name":"...", "jsonUrl":"...", "imgUrl":"...", "grid":[w,h] }]
+     The game fetches it on hub open and merges results into Play > Remote.
+     Image fetching/caching strategy is deferred — leave '' to disable. */
+  remoteLevelsUrl: '',
+  remoteCacheKey: 'abp_remote_levels_v1',
+
+  /* ---- telemetry-lite ----
+     Errors are always kept in a local ring buffer (Settings > Diagnostics).
+     Set telemetryUrl to also POST them somewhere you control. */
+  telemetryUrl: '',
+
+  /* ---- play-store / review ----
+     Leave '' — the game never references any store listing. */
+  storeUrl: '',
+
+  /* ---- gameplay ---- */
+  undoTokensPerLevel: 3,
+  hintsPerLevel: 3,
+  peekHoldMs: 1400,
+  shufflePenaltyMoves: 2,
+  pinnedChance: 0.12,          // fraction of tiles pinned in pinned-variant levels
+  colorMixLevels: true,        // color-restore mechanic on/off globally
+  sprintSeconds: 120,
+  dailyGridByWeekday: [3, 3, 4, 4, 5, 5, 6], // Sun..Sat
+  quadStageCount: 4,
+
+  /* ---- feel ---- */
+  haptics: true,
+  reducedMotion: false,        // user toggle (persisted)
+  colorBlind: false,           // thicker high-contrast seams
+  quality: 'auto',             // 'auto' | 'low' | 'high'
+  particleScale: 1,
+
+  /* ---- save ---- */
+  saveKey: 'abp_save_v2',
+  legacySaveKey: 'abp_save_v1',
+};

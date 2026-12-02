@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ffb03a"/>
+      <stop offset=".5" stop-color="#ff7e5c"/>
+      <stop offset="1" stop-color="#ff7eb0"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="110" fill="url(#bg)"/>
+  <!-- 2x2 puzzle pieces, one displaced -->
+  <g>
+    <rect x="96"  y="96"  width="140" height="140" rx="26" fill="#fff" opacity=".95"/>
+    <rect x="276" y="96"  width="140" height="140" rx="26" fill="#ffd97a"/>
+    <rect x="96"  y="276" width="140" height="140" rx="26" fill="#7ec8ff"/>
+    <rect x="276" y="276" width="140" height="140" rx="26" fill="#9dff8f"/>
+    <!-- knob on top-right piece -->
+    <circle cx="346" cy="96" r="26" fill="#ffd97a"/>
+    <!-- displaced piece -->
+    <rect x="150" y="150" width="140" height="140" rx="26" fill="#ff9d5c" transform="rotate(8 220 220)"/>
+    <circle cx="290" cy="150" r="22" fill="#ff9d5c" transform="rotate(8 220 220)"/>
+  </g>
+</svg>

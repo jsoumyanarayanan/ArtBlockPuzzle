@@ -1,0 +1,14 @@
+{
+  "name": "Art Block Puzzle",
+  "short_name": "Art Puzzle",
+  "description": "Slide, swap and merge tiles back into the picture.",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#14172a",
+  "theme_color": "#14172a",
+  "icons": [
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ]
+}
