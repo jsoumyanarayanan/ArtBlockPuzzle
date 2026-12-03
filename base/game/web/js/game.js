@@ -151,13 +151,13 @@ const G = {
   drag: null, hoverCell: null, peek: false, peeking: false,
   timeScale: 1, slowT: 0,
   shakeT: 0, shakeAmp: 0,
-  particles: [], floaters: [], rings: [], edgeGlows: [], seamFades: new Map(),
+  particles: [], floaters: [], rings: [], edgeGlows: [], coins: [], seamFades: new Map(),
   linkBeams: [],
   busy: false, won: false, failed: false,
   undoStack: [], ghost: [], replaying: false,
   moveLimit: 0, moveLimitHit: false,
   sprint: null, quad: null, zen: false,
-  winCine: 0, ambient: null, ambientHue: 0,
+  winCine: 0, winFlash: 0, ambient: null, ambientHue: 0,
   lastResult: null,
 };
 resize();   // safe now — G is initialized
@@ -356,7 +356,8 @@ async function startDescriptor(desc, opts = {}) {
   G.elapsed = 0; G.timerOn = false; G.undoStack = []; G.ghost = []; G.replaying = false;
   G.points = 0; G.combo = 0; G.comboBest = 0; G.sessionEarned = 0;
   G.moveLimit = desc.moveLimit || 0; G.moveLimitHit = false;
-  G.particles.length = G.floaters.length = G.rings.length = G.edgeGlows.length = 0;
+  G.particles.length = G.floaters.length = G.rings.length = G.edgeGlows.length = G.coins.length = 0;
+  G.winFlash = 0;
   G.linkBeams.length = 0;
   G.seamFades.clear(); tweens.length = 0; springOwners.length = 0;
   G.winCine = 0; G.lastResult = null; G.peeking = false;
@@ -651,8 +652,14 @@ function celebrateFamily(members, tier, pts) {
     });
   }
   const labels = ['Nice!', 'Perfect!', 'MEGA!', 'Masterpiece!'];
-  G.floaters.push({ x: cx, y: cy - board.cell * .8, text: labels[tier], life: 0, max: 1.1, size: 26 + tier * 8, color: ['#fff', '#ffd97a', '#ff9d5c', '#ff7eb0'][tier] });
-  if (pts) G.floaters.push({ x: cx, y: cy - board.cell * .8 - 30, text: `+${pts}`, life: 0, max: 1.0, size: 18, color: '#9dffb0' });
+  const grads = [
+    ['#ffffff', '#d6e6ff'],
+    ['#fff4c2', '#ffd34d', '#ff9f3c'],
+    ['#ffd6f0', '#ff8ad0', '#c558ff'],
+    ['#fff0b0', '#ffd34d', '#ff6f61', '#ff5fa2'],
+  ];
+  wordArt(cx, cy - board.cell * .8, labels[tier], grads[tier], 28 + tier * 10);
+  if (pts) G.floaters.push({ x: cx, y: cy - board.cell * .8 - 34, text: `+${pts}`, life: 0, max: 1.05, size: 19, color: '#ffd34d' });
   G.rings.push({ x: cx, y: cy, r: 8, life: 0, max: .5, color: ['rgba(255,255,255,.5)', 'rgba(255,217,122,.7)', 'rgba(255,125,92,.8)', 'rgba(255,126,176,.9)'][tier] });
   if (tier >= 1) {
     const segs = familyPerimeter(members);
@@ -726,6 +733,7 @@ function checkWin() {
     return;
   }
   AudioFX.win(); HAPTIC.win();
+  celebrateWin();                          // joyful full-screen celebration (~1s)
   G.winCine = .0001;                       // start cinematic clock
   const stars = starsFor(G.moves);
   const mins = Math.floor(G.elapsed / 60), secs = Math.floor(G.elapsed % 60);
@@ -781,6 +789,9 @@ function checkWin() {
   }
   // persistent modes -> overlay after cinematic
   if (window.Meta) Meta.onWin(G.lastResult);
+  // coins fly up to the vault while the cinematic plays, before the card
+  const coinAmt = G.lastResult.points || 0;
+  if (coinAmt > 0 && !Perf.reduced()) setTimeout(() => coinFly(coinAmt, board.x + board.w / 2, board.y + board.h / 2), 450);
   setTimeout(showWin, G.mode === 'campaign' || G.mode === 'daily' || G.mode === 'editor' || G.mode === 'challenge' ? 1500 : 900);
 }
 
@@ -815,6 +826,39 @@ function checkMoveLimit() {
   }
 }
 
+/* joyful full-screen celebration on completion — confetti rain + burst +
+   rings + a soft flash. Replaces any sense of a 1-3 star "score". */
+function celebrateWin() {
+  const pm = Perf.particleMul();
+  const COLS = ['#ffd34d', '#ff9f3c', '#ff6f61', '#ff5fa2', '#c558ff', '#56e06a', '#4db8ff', '#ffffff'];
+  const pick = () => COLS[(Math.random() * COLS.length) | 0];
+  if (!Perf.reduced()) {
+    // confetti rain across the whole screen
+    for (let i = 0; i < Math.round(130 * pm); i++) {
+      G.particles.push({
+        x: Math.random() * W, y: -20 - Math.random() * H * .5,
+        vx: (Math.random() - .5) * 120, vy: 140 + Math.random() * 260, g: 180,
+        life: 0, max: 1.7 + Math.random() * 1.3, size: 4 + Math.random() * 6,
+        color: pick(), rot: Math.random() * 6.28, vr: (Math.random() - .5) * 16, rect: Math.random() < .7,
+      });
+    }
+    // central joy burst
+    for (let i = 0; i < Math.round(70 * pm); i++) {
+      const a = Math.random() * 6.28, sp = 220 + Math.random() * 520;
+      G.particles.push({
+        x: W / 2, y: H * .44, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - 120, g: 440,
+        life: 0, max: .9 + Math.random() * .7, size: 4 + Math.random() * 5,
+        color: pick(), rot: Math.random() * 6.28, vr: (Math.random() - .5) * 16, rect: true,
+      });
+    }
+    G.rings.push({ x: W / 2, y: H * .44, r: 24, life: 0, max: .9, color: 'rgba(255,211,77,.9)' });
+    G.rings.push({ x: W / 2, y: H * .44, r: 24, life: 0, max: 1.15, color: 'rgba(255,95,162,.8)' });
+  }
+  G.winFlash = 1;
+  wordArt(W / 2, H * .36, ['Awesome!', 'Brilliant!', 'Gorgeous!', 'Beautiful!', 'Lovely!'][(Math.random() * 5) | 0],
+    ['#fff0b0', '#ffd34d', '#ff6f61', '#ff5fa2'], 40);
+}
+
 function showWin() {
   const r = G.lastResult; if (!r) return;
   const collageWrap = document.getElementById('win-collage-wrap');
@@ -822,7 +866,26 @@ function showWin() {
     collageWrap.classList.remove('hidden');
     document.getElementById('win-collage').src = r.quadCollage.toDataURL('image/jpeg', .85);
   } else collageWrap.classList.add('hidden');
-  document.getElementById('win-stars').textContent = '★'.repeat(r.stars) + '☆'.repeat(3 - r.stars);
+  // reveal the completed picture (hidden during play for curiosity)
+  const twrap = document.getElementById('win-thumb-wrap'), timg = document.getElementById('win-thumb');
+  if (!r.quadCollage && (r.thumb || r.img)) {
+    try { timg.src = r.thumb || (r.img.toDataURL ? r.img.toDataURL('image/jpeg', .85) : r.img.src); } catch (e) {}
+    twrap.classList.remove('hidden');
+  } else twrap.classList.add('hidden');
+  // no 1-of-3 star judgement — the celebration carries the joy
+  document.getElementById('win-stars').style.display = 'none';
+  // coin reward with count-up
+  const coinWrap = document.getElementById('win-coins'), coinEl = document.getElementById('win-coin-count');
+  const coinTarget = r.points || 0;
+  if (coinTarget > 0) {
+    coinWrap.classList.remove('hidden');
+    const t0 = performance.now(), cdur = 850;
+    (function tick() {
+      const p = Math.min(1, (performance.now() - t0) / cdur), e = p * p * (3 - 2 * p);
+      coinEl.textContent = Math.round(coinTarget * e);
+      if (p < 1) requestAnimationFrame(tick); else coinEl.textContent = coinTarget;
+    })();
+  } else coinWrap.classList.add('hidden');
   const mins = Math.floor(r.time / 60), secs = Math.floor(r.time % 60);
   let stat = `${r.moves} moves · ${mins}:${String(secs).padStart(2, '0')} · par ${r.par}`;
   if (r.points) stat += ` · +${r.points} pts`;
@@ -1343,7 +1406,7 @@ function updateHUD() {
   document.getElementById('stat-time').textContent = fmtTime(G.elapsed);
   document.getElementById('stat-time').style.display = zen ? 'none' : '';
   document.getElementById('stat-moves').style.display = zen ? 'none' : '';
-  document.getElementById('stat-points').textContent = '⭐' + G.points;
+  document.getElementById('stat-points').textContent = '🪙 ' + G.points;
   document.getElementById('combo-badge').style.display = G.combo >= 2 ? '' : 'none';
   document.getElementById('combo-badge').textContent = `×${Math.min(G.combo, 12)}`;
   document.getElementById('hint-count').textContent = G.hints;
@@ -1478,8 +1541,9 @@ function draw() {
   const isDrag = t => !!dragSet && dragSet.has(t);
   const drawList = [...G.tiles].sort((a, b) => (isDrag(a) ? 1 : 0) - (isDrag(b) ? 1 : 0));
 
-  // color-mix pass: tiles with unresolved color get a dark veil
-  const colorMix = G.level.meta && G.level.meta.colorMix !== false && CONFIG.colorMixLevels;
+  // color-mix dimming is disabled: tiles stay at full original color, and the
+  // merged state is shown by the steady family border + seams instead of a veil.
+  const colorMix = false;
 
   for (const t of drawList) {
     const nowSec = now / 1000;
@@ -1539,17 +1603,28 @@ function draw() {
     ctx.restore();
   }
 
-  // idle shimmer on large families — gentle guidance glow
-  if (!Perf.reduced() && !G.won) {
-    const pulse = .5 + .5 * Math.sin(now / 600);
+  // merged families get a calm, STEADY outline around their perimeter
+  // (replaces the old pulsing shimmer — no vibration, just a clear border)
+  if (!G.won) {
     ctx.save();
+    ctx.lineWidth = Math.max(2, cell * .045);
+    ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    ctx.strokeStyle = 'rgba(255,255,255,.26)';
+    ctx.shadowColor = 'rgba(0,0,0,.35)'; ctx.shadowBlur = 4;
+    const nb = [[1, 0], [-1, 0], [0, 1], [0, -1]];
     for (const t of G.tiles) {
-      if ((t.famSize || 1) < 3 || isDrag(t)) continue;
-      const c = cellCenter(t.gx, t.gy);
-      ctx.strokeStyle = `rgba(255,225,140,${.10 + .12 * pulse})`;
-      ctx.lineWidth = 2;
-      roundRect(c.x - cell * .46, c.y - cell * .46, cell * .92, cell * .92, 8);
-      ctx.stroke();
+      if ((t.famSize || 1) < 2 || isDrag(t)) continue;
+      const x0 = board.x + t.gx * cell, y0 = board.y + t.gy * cell;
+      for (const [dx, dy] of nb) {
+        const u = G.grid[t.gy + dy] && G.grid[t.gy + dy][t.gx + dx];
+        if (u && sameFamily2(t, u)) continue;   // interior edge — skip
+        ctx.beginPath();
+        if (dx === 1) { ctx.moveTo(x0 + cell, y0); ctx.lineTo(x0 + cell, y0 + cell); }
+        else if (dx === -1) { ctx.moveTo(x0, y0); ctx.lineTo(x0, y0 + cell); }
+        else if (dy === 1) { ctx.moveTo(x0, y0 + cell); ctx.lineTo(x0 + cell, y0 + cell); }
+        else { ctx.moveTo(x0, y0); ctx.lineTo(x0 + cell, y0); }
+        ctx.stroke();
+      }
     }
     ctx.restore();
   }
@@ -1638,6 +1713,15 @@ function sameFamily2(a, b) {
 
 function drawEffects(cell) {
   const now = performance.now() / 1000;
+  // win celebration glow flash
+  if (G.winFlash > 0) {
+    G.winFlash -= (G.dt || .016) * 1.3;
+    const a = Math.max(0, G.winFlash);
+    const g = ctx.createRadialGradient(W / 2, H * .44, 0, W / 2, H * .44, Math.max(W, H) * .72);
+    g.addColorStop(0, `rgba(255,242,205,${.4 * a})`);
+    g.addColorStop(1, 'rgba(255,242,205,0)');
+    ctx.save(); ctx.fillStyle = g; ctx.fillRect(0, 0, W, H); ctx.restore();
+  }
   for (let i = G.particles.length - 1; i >= 0; i--) {
     const p = G.particles[i];
     p.life += G.dt || 0;
@@ -1688,24 +1772,97 @@ function drawEffects(cell) {
     f.life += G.dt || 0;
     if (f.life > f.max) { G.floaters.splice(i, 1); continue; }
     const p = f.life / f.max;
-    const pop = p < .18 ? Ease.outBack(p / .18) : 1;
-    const y = f.y - p * 60;
+    const pop = f.grad ? (p < .22 ? Ease.outBack(p / .22) * 1.1 : 1.1 - Math.min(1, (p - .22) / .78) * .1) : (p < .18 ? Ease.outBack(p / .18) : 1);
+    const y = f.y - p * (f.grad ? 46 : 60);
     ctx.save();
-    ctx.globalAlpha = p > .7 ? 1 - (p - .7) / .3 : 1;
+    ctx.globalAlpha = p > .72 ? 1 - (p - .72) / .28 : 1;
     ctx.translate(f.x, y);
     ctx.scale(pop, pop);
-    ctx.font = `800 ${f.size}px -apple-system, "Segoe UI", sans-serif`;
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.lineWidth = 5; ctx.strokeStyle = 'rgba(20,16,40,.55)';
-    ctx.strokeText(f.text, 0, 0);
-    ctx.fillStyle = f.color;
-    ctx.fillText(f.text, 0, 0);
+    if (f.grad) {
+      // word-art: rounded display font, thick dark outline, gradient fill, glow
+      ctx.font = `700 ${f.size}px "Fredoka", -apple-system, sans-serif`;
+      ctx.lineWidth = f.size * .22; ctx.lineJoin = 'round';
+      ctx.strokeStyle = 'rgba(24,10,44,.85)';
+      ctx.strokeText(f.text, 0, 0);
+      const g = ctx.createLinearGradient(0, -f.size * .6, 0, f.size * .6);
+      f.grad.forEach((c, k) => g.addColorStop(k / (f.grad.length - 1), c));
+      ctx.shadowColor = 'rgba(255,210,120,.6)'; ctx.shadowBlur = 16;
+      ctx.fillStyle = g;
+      ctx.fillText(f.text, 0, 0);
+    } else {
+      ctx.font = `800 ${f.size}px -apple-system, "Segoe UI", sans-serif`;
+      ctx.lineWidth = 5; ctx.strokeStyle = 'rgba(20,16,40,.55)';
+      ctx.strokeText(f.text, 0, 0);
+      ctx.fillStyle = f.color;
+      ctx.fillText(f.text, 0, 0);
+    }
+    ctx.restore();
+  }
+  // flying coins -> coin vault
+  for (let i = G.coins.length - 1; i >= 0; i--) {
+    const c = G.coins[i];
+    c.life += G.dt || 0;
+    if (c.life < c.delay) continue;
+    const t = (c.life - c.delay);
+    if (t <= c.scatter) {
+      // brief scatter/arc out from the merge point
+      const k = t / c.scatter;
+      c.x = c.sx + c.vx * k * .3; c.y = c.sy + c.vy * k * .3 + 300 * k * k * .02;
+      c.cx = c.x; c.cy = c.y;
+    } else {
+      const k = Math.min(1, (t - c.scatter) / c.fly);
+      const e = k * k * (3 - 2 * k);
+      c.x = (c.cx != null ? c.cx : c.sx) + ((c.tx) - (c.cx != null ? c.cx : c.sx)) * e;
+      c.y = (c.cy != null ? c.cy : c.sy) + ((c.ty) - (c.cy != null ? c.cy : c.sy)) * e - Math.sin(k * Math.PI) * 40;
+      if (k >= 1) { G.coins.splice(i, 1); bumpVault(); AudioFX.drop && AudioFX.drop(); continue; }
+    }
+    // draw a shiny coin
+    const r = board.cell ? Math.max(9, board.cell * .16) : 12;
+    ctx.save();
+    ctx.translate(c.x, c.y);
+    const gg = ctx.createLinearGradient(-r, -r, r, r);
+    gg.addColorStop(0, '#ffe79a'); gg.addColorStop(.5, '#ffcf4d'); gg.addColorStop(1, '#e8a81c');
+    ctx.fillStyle = gg; ctx.strokeStyle = '#b9820f'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(0, 0, r, 0, 6.29); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = 'rgba(255,255,255,.75)';
+    ctx.beginPath(); ctx.ellipse(-r * .3, -r * .35, r * .28, r * .18, -.5, 0, 6.29); ctx.fill();
     ctx.restore();
   }
 }
 
 function floater(x, y, text, color, size = 18) {
   G.floaters.push({ x, y, text, life: 0, max: 1.4, size, color: color || '#fff' });
+}
+/* A floating word-art label (gradient fill, outline, pop) for merge praise. */
+function wordArt(x, y, text, grad, size = 30) {
+  G.floaters.push({ x, y, text, life: 0, max: 1.3, size, color: '#fff', grad });
+}
+/* Coin burst that arcs from (fromX,fromY) up to the coin vault in the HUD,
+   bumping the vault counter as each coin lands. Pure visual (points already
+   awarded). */
+function coinFly(amount, fromX, fromY) {
+  const el = document.getElementById('stat-points');
+  let tx = W - 46, ty = 40 + (window.visualViewport ? 0 : 0);
+  if (el) { const r = el.getBoundingClientRect(); tx = r.left + r.width / 2; ty = r.top + r.height / 2; }
+  const n = Math.max(6, Math.min(20, Math.round(amount / 6) + 5));
+  for (let i = 0; i < n; i++) {
+    const a = Math.random() * Math.PI * 2, sp = 20 + Math.random() * 60;
+    G.coins.push({
+      x: fromX + Math.cos(a) * sp * .4, y: fromY + Math.sin(a) * sp * .4,
+      sx: fromX, sy: fromY, tx, ty,
+      vx: Math.cos(a) * sp, vy: -40 - Math.random() * 80,
+      delay: .02 + i * .035, life: 0, scatter: .28, fly: .55 + Math.random() * .12, spin: Math.random() * 6.28,
+    });
+  }
+  AudioFX.pickup && AudioFX.pickup();
+}
+function bumpVault() {
+  const el = document.getElementById('stat-points');
+  if (!el) return;
+  el.style.transition = 'transform .12s cubic-bezier(.2,1.6,.3,1)';
+  el.style.transform = 'scale(1.35)';
+  setTimeout(() => { el.style.transform = 'scale(1)'; }, 120);
 }
 
 function roundRect(x, y, w, h, r) {
@@ -1827,15 +1984,16 @@ function buildCampaignGrid(container) {
   const unlocked = (window.Meta && Meta.save) ? Meta.save.unlocked || 1 : 1;
   G.levelList.forEach((name, i) => {
     const card = document.createElement('button');
-    card.className = 'level-card' + (i >= unlocked ? ' locked' : '');
     const stars = (window.Meta && Meta.save && Meta.save.stars) ? (Meta.save.stars['c:' + name] || 0) : 0;
+    // unsolved previews stay a mystery (blurred) until the level is completed
+    card.className = 'level-card' + (i >= unlocked ? ' locked' : '') + (stars === 0 ? ' unsolved' : '');
     const best = (window.Meta && Meta.save && Meta.save.best) ? Meta.save.best['c:' + name] : null;
     card.innerHTML = `
       <img src="levels/${name}/thumb.jpg" alt="" loading="lazy">
       <div class="meta">
         <b>${prettyName(name)}</b>
         <span>${name.match(/_(\d+x\d+)$/)?.[1] || ''}${best ? ' · best ' + best.moves : ''}</span>
-        <div class="stars">${'★'.repeat(stars)}${'☆'.repeat(3 - stars)}</div>
+        <div class="stars">${stars > 0 ? '✓ Done' : ''}</div>
       </div>`;
     card.onclick = () => { if (i < unlocked) startCampaignLevel(i); };
     container.appendChild(card);

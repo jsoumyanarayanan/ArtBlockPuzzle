@@ -61,7 +61,7 @@
     <h1>Art Block Puzzle</h1>
     <p class="tagline">Slide · Swap · Merge</p>
     <div id="hub-sub">
-      <span id="hub-points">0</span><label>pts</label>
+      <span class="coin-ico">🪙</span><span id="hub-points">0</span><label>coins</label>
       <span id="hub-streak"></span>
     </div>
   </header>
@@ -117,10 +117,12 @@
 
 <!-- Win overlay -->
 <div id="win-overlay" class="overlay hidden">
-  <div class="card">
-    <h2>Puzzle Complete!</h2>
+  <div class="card win-card">
+    <div id="win-thumb-wrap" class="hidden"><img id="win-thumb" alt="Completed picture"><span class="win-thumb-badge">Revealed!</span></div>
     <div id="win-collage-wrap" class="hidden"><img id="win-collage" alt=""></div>
+    <h2>Puzzle Complete!</h2>
     <div id="win-stars">&#9733;&#9733;&#9733;</div>
+    <div id="win-coins" class="hidden"><span class="wc-ico">🪙</span><b id="win-coin-count">0</b><em>coins</em></div>
     <div id="win-stats"></div>
     <div class="card-btns">
       <button id="btn-replay" class="big-btn">Replay</button>
