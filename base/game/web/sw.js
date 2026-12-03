@@ -6,7 +6,7 @@
    ========================================================================= */
 'use strict';
 
-const BUILD = '12';                 // bump this on every deploy
+const BUILD = '13';                 // bump this on every deploy
 const CACHE = 'abp-shell-' + BUILD;
 
 /* App shell — these URLs must match exactly what index.html requests

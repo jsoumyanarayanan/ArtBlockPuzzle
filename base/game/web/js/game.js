@@ -970,6 +970,95 @@ function adjSnapshot() {
   return adjPairs;
 }
 
+/* ---------------- grouped (merged) movement ----------------
+   A merged family is a rigid block: dragging any member moves the whole
+   block together, and the block must fit entirely in its new position. */
+function groupMembers(t) {
+  // connected component of t under correct-adjacency (the rigid merged block)
+  const seen = new Set([t.id]); const out = [t]; const stack = [t];
+  while (stack.length) {
+    const cur = stack.pop();
+    for (const [dx, dy] of neighbors4(cur)) {
+      const u = G.grid[cur.gy + dy] && G.grid[cur.gy + dy][cur.gx + dx];
+      if (u && !seen.has(u.id) && correctAdj(cur, u, dx, dy)) { seen.add(u.id); out.push(u); stack.push(u); }
+    }
+  }
+  return out;
+}
+
+/* animate a set of tiles from their current px,py to their (already updated)
+   grid cells, easing lift/scale/tilt back to rest. Caller owns G.busy. */
+function animateTilesToCells(tiles, onDone) {
+  const dur = CONFIG.reducedMotion ? 90 : 205;
+  const arc = board.cell * .22;
+  const starts = tiles.map(t => ({ t, x: t.px, y: t.py, c: cellCenter(t.gx, t.gy), l0: t.lift || 0, s0: t.scale || 1, ti0: t.tilt || 0 }));
+  tween(dur, p => {
+    const e = Ease.inOutCubic(p), h = Math.sin(p * Math.PI) * arc;
+    for (const s of starts) {
+      s.t.px = s.x + (s.c.x - s.x) * e; s.t.py = s.y + (s.c.y - s.y) * e - h;
+      s.t.lift = s.l0 * (1 - e); s.t.scale = 1 + (s.s0 - 1) * (1 - e); s.t.tilt = s.ti0 * (1 - e);
+    }
+  }, () => {
+    for (const s of starts) { s.t.px = s.c.x; s.t.py = s.c.y; s.t.lift = 0; s.t.scale = 1; s.t.tilt = 0; }
+    try { afterSwap(); } finally { if (onDone) onDone(); }
+  });
+  AudioFX.swap();
+}
+
+/* Validate + commit a rigid group move. Returns false (no move) if the block
+   does not fit entirely on the board or would displace a pinned tile. */
+function groupMove(members, anchor, targetCell) {
+  const gw = G.level.gridWidth, gh = G.level.gridHeight;
+  const ox = targetCell.gx - anchor.gx, oy = targetCell.gy - anchor.gy;
+  if (ox === 0 && oy === 0) return false;
+  const ids = new Set(members.map(m => m.id));
+  // every member must land in-bounds (the whole block fits in the space)
+  const dest = [];
+  for (const m of members) {
+    const nx = m.gx + ox, ny = m.gy + oy;
+    if (nx < 0 || ny < 0 || nx >= gw || ny >= gh) return false;
+    dest.push({ m, nx, ny });
+  }
+  // may not displace a pinned non-member
+  for (const { nx, ny } of dest) { const occ = G.grid[ny][nx]; if (occ && occ.pinned && !ids.has(occ.id)) return false; }
+  // displaced = non-members currently sitting in destination cells
+  const destKeys = new Set(dest.map(c => c.ny * gw + c.nx));
+  const displaced = [];
+  for (const { nx, ny } of dest) { const occ = G.grid[ny][nx]; if (occ && !ids.has(occ.id)) displaced.push(occ); }
+  // vacated = member cells the block leaves behind
+  const vacated = [];
+  for (const m of members) { if (!destKeys.has(m.gy * gw + m.gx)) vacated.push({ gx: m.gx, gy: m.gy }); }
+  if (displaced.length !== vacated.length) return false; // safety invariant
+  // ---- commit ----
+  G.__adjBefore = adjSnapshot();
+  snapshot();
+  G.moves++;
+  if (!G.timerOn) { G.timerOn = true; G.startTime = performance.now() - G.elapsed * 1000; }
+  if (window.Meta && Meta.onMove) Meta.onMove();
+  // clear every involved cell, then reassign
+  for (const m of members) G.grid[m.gy][m.gx] = null;
+  for (const d of displaced) G.grid[d.gy][d.gx] = null;
+  const involved = [];
+  for (const { m, nx, ny } of dest) { m.gx = nx; m.gy = ny; G.grid[ny][nx] = m; involved.push(m); }
+  displaced.sort((a, b) => (a.gy - b.gy) || (a.gx - b.gx));
+  vacated.sort((a, b) => (a.gy - b.gy) || (a.gx - b.gx));
+  displaced.forEach((d, i) => { const v = vacated[i]; d.gx = v.gx; d.gy = v.gy; G.grid[v.gy][v.gx] = d; involved.push(d); });
+  // record for ghost replay (net positions of every involved tile)
+  G.ghost.push({ g: 1, moves: involved.map(t => [t.id, t.gx, t.gy]) });
+  if (G.ghost.length > 400) G.ghost.shift();
+  G.busy = true;
+  animateTilesToCells(involved, () => { G.busy = false; });
+  updateHUD(); checkMoveLimit();
+  return true;
+}
+function applyGroupGhost(moves) {
+  const tiles = moves.map(([id]) => G.tiles[id]);
+  for (const t of tiles) if (G.grid[t.gy]) G.grid[t.gy][t.gx] = null;
+  const involved = [];
+  for (const [id, gx, gy] of moves) { const t = G.tiles[id]; t.gx = gx; t.gy = gy; G.grid[gy][gx] = t; involved.push(t); }
+  animateTilesToCells(involved, null);
+}
+
 /* ---------------- shuffle / peek / chaos ---------------- */
 function shuffleBoard() {
   if (G.busy || G.won || G.failed || !G.tiles.length) return;
@@ -1065,11 +1154,18 @@ function startGhostReplay() {
   let i = 0;
   const step = () => {
     if (i >= r.ghost.length || G.won) { G.replaying = false; G.busy = false; return; }
-    const [ax, ay, bx, by] = r.ghost[i++];
-    const a = G.grid[ay] && G.grid[ay][ax], b = G.grid[by] && G.grid[by][bx];
-    if (a && b && a !== b) {
+    const entry = r.ghost[i++];
+    if (entry && entry.g) {
+      // grouped move: replay the net permutation of all involved tiles
       G.__adjBefore = adjSnapshot();
-      swapTilesNow(a, b);
+      applyGroupGhost(entry.moves);
+    } else {
+      const [ax, ay, bx, by] = entry;
+      const a = G.grid[ay] && G.grid[ay][ax], b = G.grid[by] && G.grid[by][bx];
+      if (a && b && a !== b) {
+        G.__adjBefore = adjSnapshot();
+        swapTilesNow(a, b);
+      }
     }
     setTimeout(step, CONFIG.reducedMotion ? 120 : 330);
   };
@@ -1121,15 +1217,22 @@ canvas.addEventListener('pointerdown', e => {
     HAPTIC.deny();
     return;
   }
-  G.drag = { tile: t, id: e.pointerId, offX: e.clientX - t.px, offY: e.clientY - (t.py - t.lift), moved: false, lastX: e.clientX, lastY: e.clientY, vx: 0 };
+  const members = groupMembers(t);
+  // a block locked by a pinned member can't be dragged as a whole
+  if (members.length > 1 && members.some(m => m.pinned)) {
+    floater(t.px, t.py - board.cell, 'Locked by a pinned tile', '#ffb0a0', 14);
+    HAPTIC.deny();
+    return;
+  }
+  G.drag = { tile: t, id: e.pointerId, offX: e.clientX - t.px, offY: e.clientY - (t.py - t.lift), moved: false, lastX: e.clientX, lastY: e.clientY, vx: 0, members, groupDest: null, groupFits: false };
   canvas.setPointerCapture(e.pointerId);
   AudioFX.pickup(); HAPTIC.pickup();
-  tween(160, p => { t.scale = 1 + Ease.outBack(p) * .09; t.lift = Ease.outBack(p) * 10; }, null);
+  members.forEach(m => tween(160, p => { m.scale = 1 + Ease.outBack(p) * .09; m.lift = Ease.outBack(p) * 10; }, null));
 });
 canvas.addEventListener('pointermove', e => {
   if (!G.drag || e.pointerId !== G.drag.id) return;
   const d = G.drag, t = d.tile;
-  d.vx = e.clientX - d.lastX; d.lastY = e.clientY; d.lastX = e.clientX; d.lastY = e.clientY;
+  d.vx = e.clientX - d.lastX; d.lastX = e.clientX; d.lastY = e.clientY;
   const tx = e.clientX - d.offX, ty = e.clientY - d.offY - t.lift * .4;
   t.px += (tx - t.px) * .6;
   t.py += (ty - t.py) * .6;
@@ -1142,24 +1245,57 @@ canvas.addEventListener('pointermove', e => {
   }
   t.tilt = Math.max(-.14, Math.min(.14, d.vx * .006));
   d.moved = true;
+  // carry the rest of the merged block rigidly with the anchor tile
+  if (d.members.length > 1) {
+    for (const m of d.members) {
+      if (m === t) continue;
+      m.px = t.px + (m.gx - t.gx) * board.cell;
+      m.py = t.py + (m.gy - t.gy) * board.cell;
+      m.lift = t.lift; m.tilt = t.tilt;
+    }
+    // compute whether the whole block fits at the hovered offset (for preview)
+    const gw = G.level.gridWidth, gh = G.level.gridHeight;
+    const tc = hc || dropCellAt(e.clientX - d.offX, e.clientY - d.offY);
+    d.groupDest = null; d.groupFits = false;
+    if (tc) {
+      const ox = tc.gx - t.gx, oy = tc.gy - t.gy;
+      const ids = new Set(d.members.map(m => m.id));
+      const dest = d.members.map(m => ({ gx: m.gx + ox, gy: m.gy + oy }));
+      const inb = dest.every(c => c.gx >= 0 && c.gy >= 0 && c.gx < gw && c.gy < gh);
+      const pinBlock = inb && dest.some(c => { const o = G.grid[c.gy][c.gx]; return o && o.pinned && !ids.has(o.id); });
+      d.groupDest = dest;
+      d.groupFits = inb && !pinBlock && (ox !== 0 || oy !== 0);
+    }
+  }
 });
 canvas.addEventListener('pointerup', e => {
   if (!G.drag || e.pointerId !== G.drag.id) return;
   const d = G.drag, t = d.tile;
+  const members = d.members || [t];
   G.drag = null; G.hoverCell = null;
+  // ease the picked-up visual (scale/lift/tilt) back to rest on every tile
+  const resetVisual = m => tween(220, p => { m.scale = (1 + Ease.outBack(p) * .09) * (1 - p * .09); m.lift = (1 - p) * 10; m.tilt *= (1 - p); }, () => { m.scale = 1; m.lift = 0; m.tilt = 0; });
   // Decide the drop from the tile's intended CENTER (release point minus the
   // grab offset), not the eased visual px which lags behind a fast flick.
   const cx = e.clientX - d.offX, cy = e.clientY - d.offY;
-  // clamped drop test from the release center; falls back to the visual
-  // position only if the finger data is unavailable.
   let cell = dropCellAt(cx, cy);
   if (!cell) cell = dropCellAt(t.px, t.py - t.lift);
-  tween(220, p => { t.scale = (1 + Ease.outBack(p) * .09) * (1 - p * .09); t.lift = (1 - p) * 10; t.tilt *= (1 - p); }, () => { t.scale = 1; t.lift = 0; t.tilt = 0; });
+
+  // ---- merged block: move/validate the whole group ----
+  if (members.length > 1) {
+    if (cell && groupMove(members, t, cell)) { HAPTIC.drop(); return; }
+    // doesn't fit (out of bounds / pinned blocker) -> spring the block home
+    members.forEach(m => { resetVisual(m); tileHome(m); });
+    AudioFX.drop(); HAPTIC.deny();
+    return;
+  }
+
+  // ---- single tile ----
+  resetVisual(t);
   if (cell) {
     const occupant = G.grid[cell.gy][cell.gx];
     if (occupant && occupant !== t) {
       if (occupant.pinned) {
-        // can't swap with a pinned tile — spring home
         tileHome(t);
         floater(t.px, t.py - board.cell, 'Pinned', '#ffb0a0', 14);
         HAPTIC.deny();
@@ -1185,11 +1321,13 @@ function cancelDrag() {
   const d = G.drag;
   G.drag = null; G.hoverCell = null;
   if (!d || !d.tile) return;
-  const t = d.tile;
-  const s0 = t.scale || 1, l0 = t.lift || 0, ti0 = t.tilt || 0;
-  tween(220, p => { t.scale = 1 + (s0 - 1) * (1 - p); t.lift = l0 * (1 - p); t.tilt = ti0 * (1 - p); },
-    () => { t.scale = 1; t.lift = 0; t.tilt = 0; });
-  if (!G.won && !G.failed) tileHome(t);
+  const members = d.members || [d.tile];
+  for (const m of members) {
+    const s0 = m.scale || 1, l0 = m.lift || 0, ti0 = m.tilt || 0;
+    tween(220, p => { m.scale = 1 + (s0 - 1) * (1 - p); m.lift = l0 * (1 - p); m.tilt = ti0 * (1 - p); },
+      () => { m.scale = 1; m.lift = 0; m.tilt = 0; });
+    if (!G.won && !G.failed) tileHome(m);
+  }
 }
 canvas.addEventListener('pointercancel', cancelDrag);
 canvas.addEventListener('lostpointercapture', cancelDrag);
@@ -1300,8 +1438,24 @@ function draw() {
     ctx.restore();
   }
 
-  // hover-cell preview
-  if (G.drag && G.hoverCell && !G.won) {
+  // drop preview
+  if (G.drag && !G.won && G.drag.members && G.drag.members.length > 1) {
+    // grouped block: outline every destination cell, green if it fits, red if not
+    if (G.drag.groupDest) {
+      const fits = G.drag.groupFits;
+      const stroke = fits ? 'rgba(130,240,170,.95)' : 'rgba(255,110,120,.95)';
+      const fill = fits ? 'rgba(130,240,170,.14)' : 'rgba(255,110,120,.14)';
+      ctx.save();
+      ctx.lineWidth = 3; ctx.setLineDash([8, 6]); ctx.lineDashOffset = -now / 40;
+      for (const c of G.drag.groupDest) {
+        if (c.gx < 0 || c.gy < 0 || c.gx >= gw || c.gy >= gh) continue;
+        const x = board.x + c.gx * cell, y = board.y + c.gy * cell;
+        ctx.fillStyle = fill; roundRect(x + 3, y + 3, cell - 6, cell - 6, 8); ctx.fill();
+        ctx.strokeStyle = stroke; roundRect(x + 3, y + 3, cell - 6, cell - 6, 8); ctx.stroke();
+      }
+      ctx.restore();
+    }
+  } else if (G.drag && G.hoverCell && !G.won) {
     const { gx, gy } = G.hoverCell;
     const occupant = G.grid[gy][gx];
     if (occupant !== G.drag.tile && !(occupant && occupant.pinned)) {
@@ -1320,8 +1474,9 @@ function draw() {
     }
   }
 
-  const drawList = [...G.tiles].sort((a, b) =>
-    (a === (G.drag && G.drag.tile) ? 1 : 0) - (b === (G.drag && G.drag.tile) ? 1 : 0));
+  const dragSet = (G.drag && G.drag.members) ? new Set(G.drag.members) : null;
+  const isDrag = t => !!dragSet && dragSet.has(t);
+  const drawList = [...G.tiles].sort((a, b) => (isDrag(a) ? 1 : 0) - (isDrag(b) ? 1 : 0));
 
   // color-mix pass: tiles with unresolved color get a dark veil
   const colorMix = G.level.meta && G.level.meta.colorMix !== false && CONFIG.colorMixLevels;
@@ -1338,7 +1493,7 @@ function draw() {
     ctx.save();
     ctx.globalAlpha = alpha;
     if (t.tilt) { ctx.translate(t.px, t.py - liftPx); ctx.rotate(t.tilt); ctx.translate(-t.px, -(t.py - liftPx)); }
-    const lifted = liftPx > 1 || t === (G.drag && G.drag.tile);
+    const lifted = liftPx > 1 || isDrag(t);
     if (lifted) {
       ctx.save();
       const lift = Math.max(liftPx, 6);
@@ -1389,7 +1544,7 @@ function draw() {
     const pulse = .5 + .5 * Math.sin(now / 600);
     ctx.save();
     for (const t of G.tiles) {
-      if ((t.famSize || 1) < 3 || t === (G.drag && G.drag.tile)) continue;
+      if ((t.famSize || 1) < 3 || isDrag(t)) continue;
       const c = cellCenter(t.gx, t.gy);
       ctx.strokeStyle = `rgba(255,225,140,${.10 + .12 * pulse})`;
       ctx.lineWidth = 2;
@@ -1601,8 +1756,9 @@ function loopBody(now) {
   }
   // stray-tile watchdog: recover tiles left off-board (cancelled gestures, etc.)
   if (G.level && !G.busy && !G.won && !G.failed && board) {
+    const dragging = G.drag && G.drag.members;
     for (const t of G.tiles) {
-      if (G.drag && G.drag.tile === t) continue;
+      if (dragging && dragging.indexOf(t) !== -1) continue;
       const c = cellCenter(t.gx, t.gy);
       const dist = Math.hypot(t.px - c.x, t.py - c.y);
       if (dist > board.cell * 1.6) {
