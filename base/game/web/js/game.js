@@ -486,6 +486,11 @@ function drawAmbient(now) {
   if (!G.ambient) return;
   ctx.fillStyle = G.ambient;
   ctx.fillRect(0, 0, W, H);
+  // static corner vignette for cinematic depth (cheap, always on)
+  const _vg = ctx.createRadialGradient(W / 2, H * .42, Math.min(W, H) * .18, W / 2, H * .5, Math.max(W, H) * .72);
+  _vg.addColorStop(0, 'rgba(0,0,0,0)');
+  _vg.addColorStop(1, 'rgba(0,0,0,.45)');
+  ctx.fillStyle = _vg; ctx.fillRect(0, 0, W, H);
   if (Perf.reduced()) return;
   // two slow-drifting color blobs
   const t = now / 10000;
@@ -1224,11 +1229,20 @@ function draw() {
   const cell = board.cell;
   const gw = G.level.gridWidth, gh = G.level.gridHeight;
 
-  // board backdrop
+  // board backdrop — premium framed "well" with soft depth
   ctx.save();
-  roundRect(board.x - 8, board.y - 8, board.w + 16, board.h + 16, 14);
-  ctx.fillStyle = 'rgba(0,0,0,.35)';
+  ctx.shadowColor = 'rgba(0,0,0,.5)'; ctx.shadowBlur = 40; ctx.shadowOffsetY = 18;
+  roundRect(board.x - 10, board.y - 10, board.w + 20, board.h + 20, 18);
+  const _well = ctx.createLinearGradient(0, board.y - 10, 0, board.y + board.h + 10);
+  _well.addColorStop(0, 'rgba(10,12,28,.55)');
+  _well.addColorStop(1, 'rgba(4,5,14,.62)');
+  ctx.fillStyle = _well;
   ctx.fill();
+  ctx.restore();
+  // thin light rim around the well
+  ctx.save();
+  roundRect(board.x - 10, board.y - 10, board.w + 20, board.h + 20, 18);
+  ctx.strokeStyle = 'rgba(255,255,255,.09)'; ctx.lineWidth = 1.5; ctx.stroke();
   ctx.restore();
 
   // win cinematic: light rays + photo reveal
@@ -1280,6 +1294,9 @@ function draw() {
     if (occupant !== G.drag.tile && !(occupant && occupant.pinned)) {
       const x = board.x + gx * cell, y = board.y + gy * cell;
       ctx.save();
+      ctx.fillStyle = 'rgba(140,220,255,.12)';
+      roundRect(x + 3, y + 3, cell - 6, cell - 6, 8);
+      ctx.fill();
       ctx.strokeStyle = 'rgba(140,220,255,.9)';
       ctx.lineWidth = 3;
       ctx.setLineDash([8, 6]);
@@ -1308,15 +1325,28 @@ function draw() {
     ctx.save();
     ctx.globalAlpha = alpha;
     if (t.tilt) { ctx.translate(t.px, t.py - liftPx); ctx.rotate(t.tilt); ctx.translate(-t.px, -(t.py - liftPx)); }
-    if (liftPx > 1 || t === (G.drag && G.drag.tile)) {
+    const lifted = liftPx > 1 || t === (G.drag && G.drag.tile);
+    if (lifted) {
       ctx.save();
-      ctx.shadowColor = 'rgba(0,0,0,.45)';
-      ctx.shadowBlur = 18; ctx.shadowOffsetY = 8;
+      const lift = Math.max(liftPx, 6);
+      ctx.shadowColor = 'rgba(0,0,0,.5)';
+      ctx.shadowBlur = 14 + lift * .9; ctx.shadowOffsetY = 6 + lift * .5;
       ctx.fillStyle = '#000';
-      roundRect(dx + 4, dy + 6, dw - 8, dh - 8, 6); ctx.fill();
+      roundRect(dx + 5, dy + 8, dw - 10, dh - 10, 8); ctx.fill();
       ctx.restore();
     }
     ctx.drawImage(G.img, t.ox * (G.img.width / gw), t.oy * (G.img.height / gh), G.img.width / gw, G.img.height / gh, dx, dy, dw, dh);
+    // specular gloss sweep on a lifted/dragged tile — makes it feel picked up
+    if (lifted) {
+      ctx.save();
+      ctx.beginPath(); ctx.rect(dx, dy, dw, dh); ctx.clip();
+      const _gl = ctx.createLinearGradient(dx, dy, dx, dy + dh);
+      _gl.addColorStop(0, 'rgba(255,255,255,.24)');
+      _gl.addColorStop(.4, 'rgba(255,255,255,.05)');
+      _gl.addColorStop(1, 'rgba(255,255,255,0)');
+      ctx.fillStyle = _gl; ctx.fillRect(dx, dy, dw, dh);
+      ctx.restore();
+    }
     // pinned badge
     if (t.pinned) {
       ctx.fillStyle = 'rgba(255,120,90,.95)';
