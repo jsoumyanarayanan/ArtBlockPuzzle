@@ -1111,7 +1111,9 @@ function tileAt(px, py) {
 
 canvas.addEventListener('pointerdown', e => {
   AudioFX.unlock();
-  if (!G.level || G.won || G.failed || G.busy || G.replaying) return;
+  // G.drag guard: ignore a second finger while a drag is already live, so a
+  // multi-touch can never abandon the first tile in a lifted/stuck state.
+  if (!G.level || G.won || G.failed || G.busy || G.replaying || G.drag) return;
   const t = tileAt(e.clientX, e.clientY);
   if (!t) return;
   if (t.pinned) {
@@ -1175,11 +1177,22 @@ canvas.addEventListener('pointerup', e => {
   tileHome(t);
   AudioFX.drop(); HAPTIC.drop();
 });
-canvas.addEventListener('pointercancel', () => {
+/* Any interrupted/lost drag ends cleanly: drag state cleared, the tile's
+   scale/lift/tilt eased back to rest, and the tile sprung to its home cell.
+   Fires for pointercancel and for lostpointercapture (capture lost without a
+   pointerup). After a normal pointerup G.drag is already null, so this no-ops. */
+function cancelDrag() {
   const d = G.drag;
   G.drag = null; G.hoverCell = null;
-  if (d && d.tile && !G.won && !G.failed) tileHome(d.tile);
-});
+  if (!d || !d.tile) return;
+  const t = d.tile;
+  const s0 = t.scale || 1, l0 = t.lift || 0, ti0 = t.tilt || 0;
+  tween(220, p => { t.scale = 1 + (s0 - 1) * (1 - p); t.lift = l0 * (1 - p); t.tilt = ti0 * (1 - p); },
+    () => { t.scale = 1; t.lift = 0; t.tilt = 0; });
+  if (!G.won && !G.failed) tileHome(t);
+}
+canvas.addEventListener('pointercancel', cancelDrag);
+canvas.addEventListener('lostpointercapture', cancelDrag);
 
 /* ---------------- HUD ---------------- */
 function fmtTime(s) {

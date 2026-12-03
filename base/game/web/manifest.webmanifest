@@ -10,8 +10,8 @@
   "display": "standalone",
   "display_override": ["standalone", "fullscreen"],
   "orientation": "portrait",
-  "background_color": "#14172a",
-  "theme_color": "#14172a",
+  "background_color": "#1a0a30",
+  "theme_color": "#1a0a30",
   "categories": ["games", "puzzle", "entertainment"],
   "icons": [
     { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable" },

@@ -6,7 +6,7 @@
    ========================================================================= */
 'use strict';
 
-const BUILD = '11';                 // bump this on every deploy
+const BUILD = '12';                 // bump this on every deploy
 const CACHE = 'abp-shell-' + BUILD;
 
 /* App shell — these URLs must match exactly what index.html requests
@@ -27,6 +27,10 @@ const SHELL = [
   './js/art.js',
   './js/game.js',
   './js/meta.js',
+  './fonts/fredoka-400.woff2',
+  './fonts/fredoka-500.woff2',
+  './fonts/fredoka-600.woff2',
+  './fonts/fredoka-700.woff2',
   './levels/manifest.json',
 ];
 
