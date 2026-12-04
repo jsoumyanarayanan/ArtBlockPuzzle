@@ -10,16 +10,16 @@ const CONFIG = {
 
   /* ---- economy ---- */
   points: {
-    mergeBase: { 0: 10, 1: 30, 2: 80, 3: 200 },   // tier -> base points
-    comboStep: 0.5,                               // +50% per combo step, cap below
-    comboMaxMult: 4,
-    winBonus: 50,
-    dailyBonus: 100,
-    challengeBonus: 75,
-    sprintPerSolve: 40,
-    quadBonus: 300,
-    shareBonus: 25,                               // awarded once per share sheet
-    streakDayBonus: 20,                           // x streak day
+    mergeBase: { 0: 4, 1: 10, 2: 24, 3: 50 },     // tier -> base points (rebalanced down)
+    comboStep: 0.35,                              // +35% per combo step, cap below
+    comboMaxMult: 3,
+    winBonus: 20,
+    dailyBonus: 60,
+    challengeBonus: 50,
+    sprintPerSolve: 25,
+    quadBonus: 150,
+    shareBonus: 25,                               // awarded once per day, on real share
+    streakDayBonus: 15,                           // x streak day
     freezeCost: 50,
     loginCalendar: [10, 15, 20, 30, 40, 60, 100], // 7-day login rewards
   },
@@ -50,6 +50,7 @@ const CONFIG = {
   undoTokensPerLevel: 3,
   hintsPerLevel: 3,
   peekHoldMs: 1400,
+  peekMs: 2600,                 // tap-toggle peek duration
   shufflePenaltyMoves: 2,
   pinnedChance: 0.12,          // fraction of tiles pinned in pinned-variant levels
   colorMixLevels: true,        // color-restore mechanic on/off globally

@@ -32,6 +32,7 @@ const Meta = (() => {
     playSeconds: 0,
     reviewAsked: false,
     shareToday: {},                    // date -> count (soft cap awareness)
+    tutorialDone: false,               // first-run interactive tutorial seen
   });
 
   let save = DEF();
@@ -101,6 +102,14 @@ const Meta = (() => {
     if (el) el.textContent = save.points;
     const el2 = document.getElementById('stat-points-total');
     if (el2) el2.textContent = save.points;
+  }
+  /* share reward is granted at most once per day, only on a real share */
+  function grantShareReward() {
+    const day = new Date().toISOString().slice(0, 10);
+    if (save.lastShareDay === day) return false;
+    save.lastShareDay = day;
+    addPoints(CONFIG.points.shareBonus);
+    return true;
   }
 
   /* login calendar — 7-day reward cycle, auto-claimed */
@@ -255,18 +264,22 @@ const Meta = (() => {
     g.fillStyle = '#fff';
     g.font = '800 34px -apple-system, sans-serif'; g.textAlign = 'left';
     g.fillText(r.levelName || 'Puzzle', 340, 90);
-    g.font = '600 20px -apple-system, sans-serif'; g.fillStyle = '#ffd97a';
-    g.fillText(`${'★'.repeat(r.stars || 0)}${'☆'.repeat(3 - (r.stars || 0))}`, 340, 130);
+    g.font = '700 20px -apple-system, sans-serif'; g.fillStyle = '#ffd97a';
+    if (r.newBest) g.fillText('🏆 New personal best!', 340, 130);
+    else if (r.bestMoves) g.fillText(`Best: ${r.bestMoves} moves`, 340, 130);
     g.fillStyle = '#cdd6ff'; g.font = '500 19px -apple-system, sans-serif';
     const mins = Math.floor((r.time || 0) / 60), secs = Math.floor((r.time || 0) % 60);
     g.fillText(`${r.moves} moves · ${mins}:${String(secs).padStart(2, '0')}`, 340, 168);
     if (r.points) { g.fillStyle = '#9dffb0'; g.fillText(`+${r.points} pts`, 340, 200); }
     if (r.sprintSolved != null) g.fillText(`${r.sprintSolved} puzzles solved`, 340, 200);
     g.fillStyle = 'rgba(255,255,255,.55)'; g.font = '600 16px -apple-system, sans-serif';
-    g.fillText('Art Block Puzzle', 340, 350);
+    g.fillText('Art Block Puzzle', 340, 346);
+    g.fillStyle = 'rgba(255,255,255,.4)'; g.font = '500 13px -apple-system, sans-serif';
+    g.fillText('Can you beat it? Play link in the message', 340, 370);
     const blob = await new Promise(res => c.toBlob(res, 'image/png'));
     const file = new File([blob], 'art-block-puzzle.png', { type: 'image/png' });
-    const text = `I solved "${r.levelName || 'a puzzle'}" in ${r.moves} moves on Art Block Puzzle!`;
+    const link = buildPlayLink(r);
+    const text = `I solved "${r.levelName || 'a puzzle'}" in ${r.moves} moves on Art Block Puzzle! Can you beat me? ${link}`;
     try {
       if (navigator.canShare && navigator.canShare({ files: [file] })) {
         await navigator.share({ files: [file], text });
@@ -278,10 +291,11 @@ const Meta = (() => {
         a.href = URL.createObjectURL(blob); a.download = 'art-block-puzzle.png'; a.click();
         setTimeout(() => URL.revokeObjectURL(a.href), 5000);
       }
-      save.totals.shares++; persist();
-      addPoints(CONFIG.points.shareBonus);
+      save.totals.shares++;
+      const rewarded = grantShareReward();
+      persist();
       check('share');
-      floaterMsg(`Shared! +${CONFIG.points.shareBonus} pts`);
+      floaterMsg(rewarded ? `Shared! +${CONFIG.points.shareBonus} coins` : 'Shared!');
       return true;
     } catch (e) {
       if (e && e.name === 'AbortError') return false;   // user cancelled — no bonus
@@ -289,9 +303,9 @@ const Meta = (() => {
       const a = document.createElement('a');
       a.href = URL.createObjectURL(blob); a.download = 'art-block-puzzle.png'; a.click();
       setTimeout(() => URL.revokeObjectURL(a.href), 5000);
-      addPoints(CONFIG.points.shareBonus);
+      const rewarded = grantShareReward();
       check('share');
-      floaterMsg(`Card saved! +${CONFIG.points.shareBonus} pts`);
+      floaterMsg(rewarded ? `Card saved! +${CONFIG.points.shareBonus} coins` : 'Card saved!');
       return true;
     }
   }
@@ -327,6 +341,14 @@ const Meta = (() => {
     const obj = { v: 1, s: seed, g: grid, t: theme, mv: r.moves, p: Math.min(200, r.points || 50), l: r.levelName || 'Challenge' };
     return 'ABP1-' + b64url(obj);
   }
+  /* a tappable deep link that opens this exact puzzle for a friend */
+  function buildPlayLink(r) {
+    try {
+      const code = encodeChallenge(r);
+      const base = location.origin + location.pathname.replace(/[^/]*$/, '');
+      return `${base}?c=${code}`;
+    } catch (e) { return location.origin + location.pathname; }
+  }
   function decodeChallenge(code) {
     try {
       code = String(code).trim();
@@ -335,6 +357,22 @@ const Meta = (() => {
       const o = unb64url(m[1]);
       if (o.v !== 1 || !o.s || !o.g) return null;
       return { seed: o.s, grid: Math.min(7, Math.max(3, o.g)), theme: o.t || '', targetMoves: o.mv || 0, points: o.p || 0, label: o.l || 'Friend Challenge' };
+    } catch (e) { return null; }
+  }
+
+  /* read a ?c=ABP1-... deep link, decode the puzzle, and clear the param so a
+     reload doesn't re-trigger it. Returns a challenge object or null. */
+  function consumeDeepLink() {
+    try {
+      const params = new URLSearchParams(location.search);
+      const code = params.get('c');
+      if (!code) return null;
+      const ch = decodeChallenge(code);
+      // strip the param from the address bar without reloading
+      params.delete('c');
+      const qs = params.toString();
+      history.replaceState(null, '', location.pathname + (qs ? '?' + qs : '') + location.hash);
+      return ch;
     } catch (e) { return null; }
   }
 
@@ -456,6 +494,54 @@ const Meta = (() => {
     el.classList.add('show');
     clearTimeout(el._t);
     el._t = setTimeout(() => el.classList.remove('show'), 2400);
+  }
+
+  /* ================= first-run interactive tutorial ================= */
+  const Tutorial = {
+    active: false, step: 0,
+    steps: [
+      { text: 'Welcome! 🎨 Drag a tile onto another to swap them — or tap one tile, then another. Try a move now.', wait: 'move' },
+      { text: 'Nice! Rebuild the hidden picture by getting every piece into its right spot.' },
+      { text: 'Stuck? Tap 👁 Peek for a timed look at the finished art, or 💡 Hint to light up a correct move.' },
+      { text: 'Matching pieces lock together and move as one block. Complete the picture to win. Have fun! 🎉' },
+    ],
+    start() {
+      if (this.active || save.tutorialDone) return;
+      this.active = true; this.step = 0; this.render();
+    },
+    render() {
+      const coach = document.getElementById('coach');
+      if (!coach) return;
+      const s = this.steps[this.step];
+      document.getElementById('coach-text').textContent = s.text;
+      const dots = document.getElementById('coach-dots');
+      dots.innerHTML = this.steps.map((_, i) => `<i class="${i === this.step ? 'on' : ''}"></i>`).join('');
+      const next = document.getElementById('coach-next');
+      // a step that waits for a real move hides Next until the move happens
+      next.style.display = s.wait === 'move' ? 'none' : '';
+      next.textContent = this.step === this.steps.length - 1 ? 'Got it' : 'Next';
+      coach.classList.remove('hidden');
+    },
+    advance() {
+      if (!this.active) return;
+      if (this.step >= this.steps.length - 1) return this.finish();
+      this.step++; this.render();
+    },
+    onMove() {
+      if (this.active && this.steps[this.step].wait === 'move') this.advance();
+    },
+    finish() {
+      this.active = false;
+      const coach = document.getElementById('coach');
+      if (coach) coach.classList.add('hidden');
+      save.tutorialDone = true; persist();
+    },
+  };
+  function wireCoach() {
+    const next = document.getElementById('coach-next');
+    const skip = document.getElementById('coach-skip');
+    if (next) next.onclick = () => Tutorial.advance();
+    if (skip) skip.onclick = () => Tutorial.finish();
   }
 
   /* ================= review/share nudge ================= */
@@ -770,23 +856,65 @@ const Meta = (() => {
   /* ================= game-event hooks ================= */
   function onBoot() {
     wireUI();
+    wireCoach();
     Telemetry.install();
     checkLoginCalendar();
     checkComeback();
     persist();
     if ('serviceWorker' in navigator) {
-      navigator.serviceWorker.register('sw.js').catch(() => {});
+      navigator.serviceWorker.register('sw.js').then(reg => {
+        // if an update is already waiting from a prior visit, offer it now
+        if (reg.waiting && navigator.serviceWorker.controller) showUpdateToast(reg);
+        reg.addEventListener('updatefound', () => {
+          const nw = reg.installing;
+          if (!nw) return;
+          nw.addEventListener('statechange', () => {
+            if (nw.state === 'installed' && navigator.serviceWorker.controller) showUpdateToast(reg);
+          });
+        });
+      }).catch(() => {});
+      // Only reload when the user accepted an update — NOT on the first SW's
+      // initial clients.claim(), which also fires controllerchange.
+      navigator.serviceWorker.addEventListener('controllerchange', () => {
+        if (_swUpdating) location.reload();
+      });
     }
+  }
+  let _swUpdating = false;
+
+  /* "update ready" toast — a fresh version is cached and waiting; tapping it
+     activates the new service worker and reloads once it takes control. */
+  let _updateShown = false;
+  function showUpdateToast(reg) {
+    if (_updateShown) return; _updateShown = true;
+    let t = document.getElementById('update-toast');
+    if (!t) {
+      t = document.createElement('div');
+      t.id = 'update-toast';
+      t.innerHTML = `<span>New version ready</span><button id="update-refresh">Refresh</button>`;
+      document.body.appendChild(t);
+    }
+    t.classList.add('show');
+    document.getElementById('update-refresh').onclick = () => {
+      _swUpdating = true;
+      const w = reg.waiting || reg.installing;
+      if (w) w.postMessage('skipWaiting'); else location.reload();
+    };
   }
 
   function onLevelStart(desc) {
     save.totals.plays++;
     persist();
     if (desc.mode === 'daily') dailyPlayed();
+    // first-run coach — only on a fresh player's first campaign puzzle
+    if (!save.tutorialDone && desc.mode === 'campaign' && !Tutorial.active) {
+      setTimeout(() => { const g = Game.state; if (g && g.level && !g.won) Tutorial.start(); }, 1500);
+    }
   }
 
   function onMove() {
     save.playSeconds = (save.playSeconds || 0);
+    Tutorial.onMove();
   }
 
   function onMerge(tier, pts, combo) {
@@ -800,7 +928,8 @@ const Meta = (() => {
     if (id && (r.mode === 'campaign' || r.mode === 'daily' || r.mode === 'editor' || r.mode === 'challenge')) {
       save.stars[id] = Math.max(save.stars[id] || 0, r.stars);
       const b = save.best[id];
-      if (!b || r.moves < b.moves) save.best[id] = { moves: r.moves, time: r.time, stars: r.stars };
+      if (!b || r.moves < b.moves) { r.newBest = !!b; save.best[id] = { moves: r.moves, time: r.time, stars: r.stars }; }
+      r.bestMoves = save.best[id].moves;
       if (r.mode === 'campaign' && r.levelId && Game.state.level && Game.state.level.meta) {
         const idx = Game.state.level.meta.index;
         if (idx !== undefined && idx + 1 >= save.unlocked && idx + 1 < (Game.state.levelList || []).length) {
@@ -817,7 +946,11 @@ const Meta = (() => {
       challengeWon = r.moves <= r.challengeTarget;
       if (challengeWon) addPoints(r.challengeOffer || CONFIG.points.challengeBonus);
     }
-    if (r.mode === 'daily') addPoints(CONFIG.points.dailyBonus);
+    if (r.mode === 'daily') {
+      // daily bonus is granted once per calendar day; replays don't re-pay
+      const dkey = Seed.dailyKey();
+      if (save.lastDailyReward !== dkey) { save.lastDailyReward = dkey; addPoints(CONFIG.points.dailyBonus); }
+    }
     save.playSeconds = (save.playSeconds || 0) + (r.time || 0);
     const hintsUsed = Math.max(0, (g.hintsMax || 0) - (g.hints || 0));
     save.totals.hintsUsed = (save.totals.hintsUsed || 0) + hintsUsed;
@@ -860,14 +993,18 @@ const Meta = (() => {
   function wireUI() {
     // home button -> hub
     const home = document.getElementById('btn-home');
-    if (home) home.onclick = () => Game.showHub('play');
+    if (home) home.onclick = () => {
+      const g = Game.state;
+      const midLevel = g && g.level && !g.won && !g.failed && g.moves > 0 &&
+        g.mode !== 'zen' && g.mode !== 'sprint';
+      if (midLevel && !confirm('Leave this puzzle? Your progress on it will be lost.')) return;
+      Game.showHub('play');
+    };
     // bottombar extras
     const peek = document.getElementById('btn-peek');
     if (peek) {
-      const g = () => Game.state;
-      peek.addEventListener('pointerdown', e => { e.preventDefault(); g().peeking = true; });
-      ['pointerup', 'pointerleave', 'pointercancel'].forEach(ev =>
-        peek.addEventListener(ev, () => { g().peeking = false; }));
+      // tap to toggle a clear, timed look at the finished picture
+      peek.onclick = () => { if (window.togglePeek) togglePeek(); };
     }
     const shuffle = document.getElementById('btn-shuffle');
     if (shuffle) shuffle.onclick = () => { Game.state && shuffleBoardPublic(); };
@@ -883,11 +1020,11 @@ const Meta = (() => {
     const challenge = document.getElementById('btn-challenge');
     if (challenge) challenge.onclick = () => {
       const r = Game.state.lastResult; if (!r) return;
-      const code = encodeChallenge(r);
-      const text = `Beat my score in "${r.levelName || 'Art Block Puzzle'}" — ${r.moves} moves! Code: ${code}`;
-      (navigator.clipboard ? navigator.clipboard.writeText(code) : Promise.reject())
-        .then(() => floaterMsg('Challenge code copied!'))
-        .catch(() => floaterMsg('Code: ' + code));
+      const link = buildPlayLink(r);
+      const text = `Beat my score in "${r.levelName || 'Art Block Puzzle'}" — ${r.moves} moves! Play it: ${link}`;
+      (navigator.clipboard ? navigator.clipboard.writeText(link) : Promise.reject())
+        .then(() => floaterMsg('Challenge link copied!'))
+        .catch(() => floaterMsg('Link: ' + link));
       if (navigator.share) navigator.share({ text }).catch(() => {});
     };
     const ghost = document.getElementById('btn-ghost');
@@ -958,7 +1095,7 @@ const Meta = (() => {
     save, load, persist, applySettings, setSetting,
     addPoints, updatePointsChip,
     ACH, unlock, check,
-    shareResult, encodeChallenge, decodeChallenge,
+    shareResult, encodeChallenge, decodeChallenge, buildPlayLink, consumeDeepLink,
     createCustom, encodeCustom, decodeCustom, addCustomFromCode, addPhotoLevel, photoDesc,
     fetchRemoteLevels, playRemoteLevel,
     floaterMsg, showModal, closeModal,

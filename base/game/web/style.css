@@ -136,7 +136,7 @@ h1, h2, .mode-info b, .mode-card b, #hub-tabs .tab, .big-btn, .play-btn, .seg bu
 #combo-badge { background: var(--grad); color: #fff; font-size: 12px; font-weight: 700; font-family: var(--display); padding: 3px 11px; border-radius: 999px; box-shadow: var(--glow), var(--hi); animation: comboPulse .45s ease infinite alternate; }
 @keyframes comboPulse { from { transform: scale(1); } to { transform: scale(1.06); } }
 .icon-btn {
-  width: 42px; height: 42px; border: none; border-radius: 50%;
+  width: 48px; height: 48px; border: none; border-radius: 50%;
   background: linear-gradient(180deg, var(--glass-hi), var(--glass)); color: #fff; font-size: 18px; cursor: pointer; flex: none;
   display: flex; align-items: center; justify-content: center;
   box-shadow: 0 3px 0 rgba(0,0,0,.3), var(--hi);
@@ -164,6 +164,56 @@ h1, h2, .mode-info b, .mode-card b, #hub-tabs .tab, .big-btn, .play-btn, .seg bu
 .tool-btn span { font-size: 9.5px; font-weight: 600; letter-spacing: .5px; text-transform: uppercase; }
 .tool-btn:active { color: #fff; transform: scale(.88); background: var(--glass-hi); }
 .tool-btn:disabled { opacity: .3; }
+
+/* =========================================================================
+   FIRST-RUN COACH — friendly, non-blocking tutorial
+   ========================================================================= */
+#coach {
+  position: fixed; left: 50%; transform: translateX(-50%);
+  bottom: calc(96px + env(safe-area-inset-bottom));
+  width: min(92vw, 420px); z-index: 40; pointer-events: none;
+}
+#coach.hidden { display: none; }
+#coach-card {
+  pointer-events: auto;
+  background: linear-gradient(180deg, rgba(74,40,118,.98), rgba(44,20,78,.98));
+  border: 1px solid var(--stroke); border-radius: 20px;
+  padding: 16px 16px 12px; box-shadow: var(--e2), var(--hi);
+  animation: coachPop .34s var(--spring) both;
+}
+@keyframes coachPop { from { opacity: 0; transform: translateY(14px) scale(.96); } to { opacity: 1; transform: none; } }
+#coach-text { color: #fff; font-size: 15px; line-height: 1.5; font-weight: 600; margin: 0 0 12px; }
+#coach-row { display: flex; align-items: center; gap: 8px; }
+#coach-dots { display: flex; gap: 6px; flex: 1; }
+#coach-dots i { width: 7px; height: 7px; border-radius: 50%; background: rgba(255,255,255,.28); transition: background .2s, transform .2s; }
+#coach-dots i.on { background: var(--grad, #ff5fa2); transform: scale(1.25); }
+#coach-skip { background: none; border: none; color: var(--dim, #aab); font-size: 13px; font-weight: 600; padding: 8px 10px; cursor: pointer; }
+#coach-next {
+  border: none; border-radius: 14px; padding: 10px 20px; min-height: 40px;
+  font-family: inherit; font-size: 14px; font-weight: 800; color: #fff; cursor: pointer;
+  background: var(--grad, linear-gradient(180deg,#ff8fc4,#ff5fa2));
+  box-shadow: 0 4px 0 var(--grad-edge, #c23b76), var(--hi);
+}
+#coach-next:active { transform: translateY(3px); box-shadow: 0 1px 0 var(--grad-edge, #c23b76), var(--hi); }
+
+/* "update ready" toast */
+#update-toast {
+  position: fixed; left: 50%; transform: translateX(-50%) translateY(140%);
+  bottom: calc(96px + env(safe-area-inset-bottom)); z-index: 60;
+  display: flex; align-items: center; gap: 12px;
+  background: linear-gradient(180deg, rgba(74,40,118,.98), rgba(44,20,78,.98));
+  border: 1px solid var(--stroke); border-radius: 16px; padding: 10px 10px 10px 16px;
+  box-shadow: var(--e2), var(--hi); transition: transform .34s var(--spring); max-width: calc(100vw - 24px);
+}
+#update-toast.show { transform: translateX(-50%) translateY(0); }
+#update-toast span { color: #fff; font-size: 14px; font-weight: 600; }
+#update-refresh {
+  border: none; border-radius: 12px; padding: 8px 16px; min-height: 40px;
+  font-family: inherit; font-size: 13px; font-weight: 800; color: #fff; cursor: pointer;
+  background: var(--grad, linear-gradient(180deg,#ff8fc4,#ff5fa2));
+  box-shadow: 0 3px 0 var(--grad-edge, #c23b76), var(--hi);
+}
+#update-refresh:active { transform: translateY(2px); box-shadow: 0 1px 0 var(--grad-edge, #c23b76), var(--hi); }
 .tool-btn em { position: absolute; top: 1px; right: 4px; background: var(--grad); color: #fff; font-style: normal; font-size: 10px; font-weight: 800; min-width: 18px; height: 18px; border-radius: 9px; display: flex; align-items: center; justify-content: center; padding: 0 4px; box-shadow: 0 2px 6px rgba(255,95,162,.6), var(--hi); }
 body.zen-mode #bottombar { opacity: .45; }
 

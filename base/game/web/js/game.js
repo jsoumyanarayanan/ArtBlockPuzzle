@@ -19,6 +19,16 @@ function resize() {
   canvas.style.width = W + 'px'; canvas.style.height = H + 'px';
   ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
   computeLayout();
+  // snap tiles to the new layout and redraw at once, so nothing overshoots the
+  // board and the canvas never shows a blank frame after a resize/rotation.
+  if (typeof G !== 'undefined' && G.level && board.cell) {
+    const dragSet = (G.drag && G.drag.members) ? new Set(G.drag.members) : null;
+    for (const t of G.tiles) {
+      if (dragSet && dragSet.has(t)) continue;
+      const c = cellCenter(t.gx, t.gy); t.px = c.x; t.py = c.y;
+    }
+    try { draw(); } catch (e) {}
+  }
 }
 window.addEventListener('resize', resize);
 // initial resize() is called after G exists (computeLayout needs it)
@@ -113,7 +123,7 @@ const Perf = {
       if (this.lowT >= 2 && !this.low) {
         this.low = true; DPR = Math.min(DPR, 1.5);
         resize();
-        floater(W / 2, H * .4, 'Performance mode', '#9fd8ff', 18);
+        // switch quality silently (no mid-game toast) — surfaced only in Settings
         Telemetry && Telemetry.log('quality: auto-low fps=' + Math.round(fps));
       }
     }
@@ -149,6 +159,7 @@ const G = {
   startTime: 0, timerOn: false, elapsed: 0,
   points: 0, combo: 0, comboBest: 0, sessionEarned: 0,
   drag: null, hoverCell: null, peek: false, peeking: false,
+  selected: null,   // tap-to-swap: { tile, members }
   timeScale: 1, slowT: 0,
   shakeT: 0, shakeAmp: 0,
   particles: [], floaters: [], rings: [], edgeGlows: [], coins: [], seamFades: new Map(),
@@ -169,6 +180,21 @@ const SAVE_KEY = CONFIG.saveKey;
      pieces:[{ox,oy,sx,sy,pinned}], img, thumb,
      par, moveLimit?, meta:{...} }                        */
 
+/* a "free adjacency" = two board-adjacent cells holding two pieces that are
+   already origin-adjacent in that same direction, i.e. a correct merge handed
+   to the player at t=0. We count them and, above the difficulty cap, break
+   them up so bigger grids don't start half-solved. */
+function countFreeAdj(pos, gw, gh) {
+  let c = 0;
+  for (let cell = 0; cell < pos.length; cell++) {
+    const a = pos[cell], ax = a % gw, ay = (a / gw) | 0;
+    const cx = cell % gw, cy = (cell / gw) | 0;
+    if (cx + 1 < gw) { const b = pos[cell + 1]; if (b % gw === ax + 1 && ((b / gw) | 0) === ay) c++; }
+    if (cy + 1 < gh) { const b = pos[cell + gw]; if (b % gw === ax && ((b / gw) | 0) === ay + 1) c++; }
+  }
+  return c;
+}
+
 function genScramble(gw, gh, rng, chaos = 0) {
   const n = gw * gh;
   const pos = [...Array(n).keys()];           // pos[cell] = piece index at cell
@@ -177,6 +203,13 @@ function genScramble(gw, gh, rng, chaos = 0) {
     let a = (rng() * n) | 0, b = (rng() * n) | 0;
     if (a === b) continue;
     [pos[a], pos[b]] = [pos[b], pos[a]];
+  }
+  // cap free starter-adjacencies by difficulty: 3x3 stays gentle, 4x4+ gets none
+  const maxFree = gw <= 3 ? 2 : 0;
+  let guard = n * 8;
+  while (countFreeAdj(pos, gw, gh) > maxFree && guard-- > 0) {
+    const a = (rng() * n) | 0, b = (rng() * n) | 0;
+    if (a !== b) [pos[a], pos[b]] = [pos[b], pos[a]];
   }
   // pieces[i] has originGrid = i; startGrid = cell where pos[cell]===i
   const pieces = [];
@@ -360,7 +393,7 @@ async function startDescriptor(desc, opts = {}) {
   G.winFlash = 0;
   G.linkBeams.length = 0;
   G.seamFades.clear(); tweens.length = 0; springOwners.length = 0;
-  G.winCine = 0; G.lastResult = null; G.peeking = false;
+  G.winCine = 0; G.lastResult = null; G.peeking = false; G.selected = null;
   if (!opts.keepSprint) G.sprint = null;
   if (!opts.keepQuad) G.quad = null;
 
@@ -851,8 +884,8 @@ function celebrateWin() {
         color: pick(), rot: Math.random() * 6.28, vr: (Math.random() - .5) * 16, rect: true,
       });
     }
-    G.rings.push({ x: W / 2, y: H * .44, r: 24, life: 0, max: .9, color: 'rgba(255,211,77,.9)' });
-    G.rings.push({ x: W / 2, y: H * .44, r: 24, life: 0, max: 1.15, color: 'rgba(255,95,162,.8)' });
+    G.rings.push({ x: W / 2, y: H * .44, r: 24, life: 0, max: .9, color: 'rgba(255,211,77,.9)', grow: Math.max(W, H) * .55, screen: true });
+    G.rings.push({ x: W / 2, y: H * .44, r: 24, life: 0, max: 1.15, color: 'rgba(255,95,162,.8)', grow: Math.max(W, H) * .6, screen: true });
   }
   G.winFlash = 1;
   wordArt(W / 2, H * .36, ['Awesome!', 'Brilliant!', 'Gorgeous!', 'Beautiful!', 'Lovely!'][(Math.random() * 5) | 0],
@@ -861,6 +894,7 @@ function celebrateWin() {
 
 function showWin() {
   const r = G.lastResult; if (!r) return;
+  document.getElementById('win-title').textContent = 'Puzzle Complete!';
   const collageWrap = document.getElementById('win-collage-wrap');
   if (r.quadCollage) {
     collageWrap.classList.remove('hidden');
@@ -891,6 +925,9 @@ function showWin() {
   if (r.points) stat += ` · +${r.points} pts`;
   if (r.comboBest >= 2) stat += ` · best combo ×${Math.min(r.comboBest, 12)}`;
   if (r.challengeTarget) stat += r.moves <= r.challengeTarget ? ` · Target beaten (${r.challengeTarget})` : ` · Target ${r.challengeTarget}`;
+  // personal-best hook — celebratory, never shaming
+  if (r.newBest) stat = '🏆 New personal best!  ·  ' + stat;
+  else if (r.bestMoves) stat += `  ·  best ${r.bestMoves} moves`;
   document.getElementById('win-stats').textContent = stat;
   // mode-specific buttons
   document.getElementById('btn-next').style.display =
@@ -1123,6 +1160,16 @@ function applyGroupGhost(moves) {
 }
 
 /* ---------------- shuffle / peek / chaos ---------------- */
+let _peekTimer = null;
+function togglePeek() {
+  if (!G.level || G.won || G.failed) return;
+  if (G.peeking) { G.peeking = false; G.peekUntil = 0; if (_peekTimer) clearTimeout(_peekTimer); return; }
+  G.peeking = true;
+  G.peekUntil = performance.now() + (CONFIG.peekMs || 2600);
+  HAPTIC.pickup();
+  if (_peekTimer) clearTimeout(_peekTimer);
+  _peekTimer = setTimeout(() => { G.peeking = false; G.peekUntil = 0; }, CONFIG.peekMs || 2600);
+}
 function shuffleBoard() {
   if (G.busy || G.won || G.failed || !G.tiles.length) return;
   if (G.moves < 2) { floater(W / 2, H * .4, 'Make a few moves first', '#fff', 16); return; }
@@ -1187,9 +1234,10 @@ function findHint() {
   return best;
 }
 function useHint() {
-  if (G.hints <= 0 || G.busy || G.won || G.failed) { flashHintBtn(); return; }
+  if (G.busy || G.won || G.failed) { flashHintBtn(); return; }
+  if (G.hints <= 0) { flashHintBtn(); floater(W / 2, board.y - 14, 'Out of hints', '#ffd6a0', 16); HAPTIC.deny(); return; }
   const h = findHint();
-  if (!h) { flashHintBtn(); return; }
+  if (!h) { flashHintBtn(); floater(W / 2, board.y - 14, 'No hint right now — keep going!', '#9fd8ff', 16); HAPTIC.deny(); return; }
   G.hints--; updateHUD();
   const a = G.tiles[h[0]], b = G.tiles[h[1]];
   const ca = cellCenter(a.gx, a.gy), cb = cellCenter(b.gx, b.gy);
@@ -1274,7 +1322,7 @@ canvas.addEventListener('pointerdown', e => {
   // multi-touch can never abandon the first tile in a lifted/stuck state.
   if (!G.level || G.won || G.failed || G.busy || G.replaying || G.drag) return;
   const t = tileAt(e.clientX, e.clientY);
-  if (!t) return;
+  if (!t) { if (G.selected) clearSelection(); return; }   // tap empty space -> drop selection
   if (t.pinned) {
     floater(t.px, t.py - board.cell, 'Pinned — free it first', '#ffb0a0', 14);
     HAPTIC.deny();
@@ -1287,7 +1335,7 @@ canvas.addEventListener('pointerdown', e => {
     HAPTIC.deny();
     return;
   }
-  G.drag = { tile: t, id: e.pointerId, offX: e.clientX - t.px, offY: e.clientY - (t.py - t.lift), moved: false, lastX: e.clientX, lastY: e.clientY, vx: 0, members, groupDest: null, groupFits: false };
+  G.drag = { tile: t, id: e.pointerId, offX: e.clientX - t.px, offY: e.clientY - (t.py - t.lift), moved: false, lastX: e.clientX, lastY: e.clientY, vx: 0, members, groupDest: null, groupFits: false, downX: e.clientX, downY: e.clientY, t0: performance.now() };
   canvas.setPointerCapture(e.pointerId);
   AudioFX.pickup(); HAPTIC.pickup();
   members.forEach(m => tween(160, p => { m.scale = 1 + Ease.outBack(p) * .09; m.lift = Ease.outBack(p) * 10; }, null));
@@ -1307,6 +1355,7 @@ canvas.addEventListener('pointermove', e => {
     if (pull) { t.px += (cc.x - t.px) * pull; t.py += (cc.y - t.py) * pull; }
   }
   t.tilt = Math.max(-.14, Math.min(.14, d.vx * .006));
+  if (!d.moved && G.selected) G.selected = null;   // a real drag cancels any tap-selection
   d.moved = true;
   // carry the rest of the merged block rigidly with the anchor tile
   if (d.members.length > 1) {
@@ -1338,6 +1387,13 @@ canvas.addEventListener('pointerup', e => {
   G.drag = null; G.hoverCell = null;
   // ease the picked-up visual (scale/lift/tilt) back to rest on every tile
   const resetVisual = m => tween(220, p => { m.scale = (1 + Ease.outBack(p) * .09) * (1 - p * .09); m.lift = (1 - p) * 10; m.tilt *= (1 - p); }, () => { m.scale = 1; m.lift = 0; m.tilt = 0; });
+  // --- tap-to-swap: a tap (no real movement) selects, a second tap swaps ---
+  const tapDist = Math.hypot(e.clientX - d.downX, e.clientY - d.downY);
+  if (!d.moved && tapDist < 12 && performance.now() - d.t0 < 500) {
+    members.forEach(resetVisual);
+    handleTap(t, members);
+    return;
+  }
   // Decide the drop from the tile's intended CENTER (release point minus the
   // grab offset), not the eased visual px which lags behind a fast flick.
   const cx = e.clientX - d.offX, cy = e.clientY - d.offY;
@@ -1391,6 +1447,33 @@ function cancelDrag() {
       () => { m.scale = 1; m.lift = 0; m.tilt = 0; });
     if (!G.won && !G.failed) tileHome(m);
   }
+}
+/* ---- tap-to-swap: a no-move tap selects a tile/block, the next tap on
+   another tile swaps (single) or relocates (block). Purely additive — drag
+   is untouched, this only runs when the pointer barely moved. ---- */
+function selectTile(t, members) {
+  G.selected = { tile: t, members: members || groupMembers(t) };
+  AudioFX.pickup(); HAPTIC.pickup();
+  tween(160, p => { t.scale = 1 + Ease.outBack(p) * .06; }, () => { t.scale = 1; });
+}
+function clearSelection() { G.selected = null; }
+function handleTap(t, members) {
+  const sel = G.selected;
+  if (!sel) { selectTile(t, members); return; }
+  const anchor = sel.tile, selMembers = sel.members || [anchor];
+  // tapping the same tile, or anywhere inside the selected block, cancels
+  if (sel.tile === t || selMembers.indexOf(t) !== -1) { clearSelection(); AudioFX.drop(); return; }
+  clearSelection();
+  const cell = { gx: t.gx, gy: t.gy };
+  if (selMembers.length > 1) {
+    if (groupMove(selMembers, anchor, cell)) { HAPTIC.drop(); return; }
+    floater(t.px, t.py - board.cell, "Won't fit there", '#ffb0a0', 14);
+    AudioFX.drop(); HAPTIC.deny(); return;
+  }
+  const occupant = G.grid[cell.gy][cell.gx];
+  if (occupant && occupant.pinned) { floater(t.px, t.py - board.cell, 'Pinned', '#ffb0a0', 14); HAPTIC.deny(); return; }
+  if (occupant && occupant !== anchor) { doSwap(anchor, occupant); HAPTIC.drop(); return; }
+  tileHome(anchor); AudioFX.drop();
 }
 canvas.addEventListener('pointercancel', cancelDrag);
 canvas.addEventListener('lostpointercapture', cancelDrag);
@@ -1487,17 +1570,28 @@ function draw() {
     }
   }
 
-  // peek overlay — hold to see the solved picture faintly
+  // peek overlay — tap to toggle a clear view of the finished picture.
+  // Fades in/out and shows remaining time so it never feels like a glitch.
   if (G.peeking && !G.won) {
+    const left = G.peekUntil ? Math.max(0, G.peekUntil - now) : 1;
+    const total = CONFIG.peekMs || 2600;
+    // ease alpha up at the start and down in the last 500ms
+    const inP = Math.min(1, (total - left) / 220);
+    const outP = Math.min(1, left / 500);
+    const a = 0.85 * Math.min(inP, outP);
     ctx.save();
-    ctx.globalAlpha = .38;
+    ctx.globalAlpha = a;
     ctx.drawImage(G.img, board.x, board.y, board.w, board.h);
     ctx.restore();
+    // thin countdown bar along the top of the board
+    const frac = G.peekUntil ? left / total : 1;
     ctx.save();
-    ctx.fillStyle = 'rgba(255,255,255,.9)';
-    ctx.font = '700 13px -apple-system, sans-serif';
+    ctx.fillStyle = 'rgba(255,214,90,.9)';
+    roundRect(board.x, board.y - 6, board.w * frac, 4, 2); ctx.fill();
+    ctx.fillStyle = 'rgba(255,255,255,.92)';
+    ctx.font = '800 12px Fredoka, -apple-system, sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText('PEEK', board.x + board.w / 2, board.y - 14);
+    ctx.fillText('PEEK', board.x + board.w / 2, board.y - 12);
     ctx.restore();
   }
 
@@ -1535,6 +1629,20 @@ function draw() {
       ctx.stroke();
       ctx.restore();
     }
+  }
+
+  // tap-to-swap selection ring — a soft breathing outline on the chosen tile/block
+  if (G.selected && !G.drag && !G.won) {
+    ctx.save();
+    const pulse = .5 + .5 * Math.sin(now / 260);
+    ctx.lineWidth = 3.5; ctx.setLineDash([9, 6]); ctx.lineDashOffset = -now / 34;
+    ctx.strokeStyle = `rgba(255,214,90,${.65 + pulse * .3})`;
+    ctx.shadowColor = 'rgba(255,200,70,.6)'; ctx.shadowBlur = 10;
+    for (const m of G.selected.members) {
+      const x = board.x + m.gx * cell, y = board.y + m.gy * cell;
+      roundRect(x + 3, y + 3, cell - 6, cell - 6, 9); ctx.stroke();
+    }
+    ctx.restore();
   }
 
   const dragSet = (G.drag && G.drag.members) ? new Set(G.drag.members) : null;
@@ -1744,11 +1852,15 @@ function drawEffects(cell) {
     r.life += G.dt || 0;
     if (r.life > r.max) { G.rings.splice(i, 1); continue; }
     const p = r.life / r.max;
+    // expansion is clamped to roughly a tile unless the ring opts into a big
+    // screen-space grow (win celebration). Board rings are clipped to the board.
+    const grow = r.grow != null ? r.grow : board.cell * .55;
     ctx.save();
+    if (!r.screen && board.cell) { roundRect(board.x - 6, board.y - 6, board.w + 12, board.h + 12, 16); ctx.clip(); }
     ctx.globalAlpha = (1 - p) * .8;
     ctx.strokeStyle = r.color;
     ctx.lineWidth = 3 * (1 - p) + 1;
-    ctx.beginPath(); ctx.arc(r.x, r.y, r.r + p * board.cell * 1.6, 0, 6.29); ctx.stroke();
+    ctx.beginPath(); ctx.arc(r.x, r.y, r.r + p * grow, 0, 6.29); ctx.stroke();
     ctx.restore();
   }
   for (let i = G.edgeGlows.length - 1; i >= 0; i--) {
@@ -1937,12 +2049,19 @@ function endSprint() {
     points: s.earned, sprintSolved: s.solved,
   };
   if (window.Meta) Meta.onSprintEnd(s);
-  document.getElementById('win-stars').textContent = '';
+  document.getElementById('win-title').textContent = "Time's Up!";
+  document.getElementById('win-stars').style.display = 'none';
+  document.getElementById('win-thumb-wrap').classList.add('hidden');
+  document.getElementById('win-collage-wrap').classList.add('hidden');
+  // coin tally for the run
+  const coinWrap = document.getElementById('win-coins'), coinEl = document.getElementById('win-coin-count');
+  if (s.earned > 0) { coinWrap.classList.remove('hidden'); coinEl.textContent = s.earned; }
+  else coinWrap.classList.add('hidden');
   document.getElementById('win-stats').textContent =
-    `You solved ${s.solved} puzzles in ${CONFIG.sprintSeconds}s · +${s.earned} pts`;
+    `You solved ${s.solved} puzzle${s.solved === 1 ? '' : 's'} in ${CONFIG.sprintSeconds}s`;
   document.getElementById('btn-next').style.display = 'none';
   document.getElementById('btn-ghost').style.display = 'none';
-  document.getElementById('btn-share').style.display = 'none';
+  document.getElementById('btn-share').style.display = '';
   document.getElementById('btn-challenge').style.display = 'none';
   document.getElementById('win-overlay').classList.remove('hidden');
 }
@@ -1955,6 +2074,7 @@ const Game = {
   get state() { return G; },
 };
 window.Game = Game;
+window.togglePeek = togglePeek;
 
 (async function boot() {
   if (window.Meta) { Meta.load(); await Meta.bootExtra && Meta.bootExtra(); }
@@ -1962,9 +2082,15 @@ window.Game = Game;
   if (window.Meta && Meta.migrateLegacy) Meta.migrateLegacy(G.levelList);
   if (window.Meta) Meta.onBoot && Meta.onBoot();
   buildHub();
-  // auto-start first unlocked campaign level for instant play
-  const startIdx = Math.min((Meta && Meta.save ? Meta.save.unlocked || 1 : 1) - 1, G.levelList.length - 1);
-  await startLevel(Math.max(0, startIdx));
+  // a shared ?c= deep link opens that exact puzzle; otherwise resume campaign
+  const deepLink = (window.Meta && Meta.consumeDeepLink) ? Meta.consumeDeepLink() : null;
+  if (deepLink) {
+    startChallenge(deepLink);
+  } else {
+    // auto-start first unlocked campaign level for instant play
+    const startIdx = Math.min((Meta && Meta.save ? Meta.save.unlocked || 1 : 1) - 1, G.levelList.length - 1);
+    await startLevel(Math.max(0, startIdx));
+  }
   document.getElementById('loader').classList.add('gone');
   requestAnimationFrame(loop);
 })();

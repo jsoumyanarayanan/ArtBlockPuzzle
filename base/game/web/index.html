@@ -43,6 +43,18 @@
   <button id="btn-reset" class="tool-btn">&#8635;<span>Reset</span></button>
 </div>
 
+<!-- First-run coach -->
+<div id="coach" class="hidden" aria-live="polite">
+  <div id="coach-card">
+    <p id="coach-text"></p>
+    <div id="coach-row">
+      <span id="coach-dots"></span>
+      <button id="coach-skip">Skip</button>
+      <button id="coach-next" class="primary">Next</button>
+    </div>
+  </div>
+</div>
+
 <!-- Hub / level select -->
 <div id="hub" class="overlay hidden">
   <header id="hub-head">
@@ -120,7 +132,7 @@
   <div class="card win-card">
     <div id="win-thumb-wrap" class="hidden"><img id="win-thumb" alt="Completed picture"><span class="win-thumb-badge">Revealed!</span></div>
     <div id="win-collage-wrap" class="hidden"><img id="win-collage" alt=""></div>
-    <h2>Puzzle Complete!</h2>
+    <h2 id="win-title">Puzzle Complete!</h2>
     <div id="win-stars">&#9733;&#9733;&#9733;</div>
     <div id="win-coins" class="hidden"><span class="wc-ico">🪙</span><b id="win-coin-count">0</b><em>coins</em></div>
     <div id="win-stats"></div>

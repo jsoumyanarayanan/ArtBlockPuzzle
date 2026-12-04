@@ -256,7 +256,25 @@ const Art = (() => {
    * @param {number} [size=1024]
    * @returns {{canvas:HTMLCanvasElement, thumb:string, theme:string}}
    */
-  function generate(seed, theme, size = SIZE) {
+  /* distinguishability score: downscale to a 6x6 grid of average colors and
+     return the mean color distance between orthogonally-adjacent cells. A low
+     score means neighbouring tiles look nearly identical -> an unfair puzzle. */
+  function boardContrast(canvas, n = 6) {
+    const s = document.createElement('canvas'); s.width = s.height = n;
+    const g = s.getContext('2d', { willReadFrequently: true });
+    g.drawImage(canvas, 0, 0, n, n);
+    const d = g.getImageData(0, 0, n, n).data;
+    const at = (x, y) => { const i = (y * n + x) * 4; return [d[i], d[i + 1], d[i + 2]]; };
+    let sum = 0, cnt = 0;
+    const dist = (a, b) => Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]) + Math.abs(a[2] - b[2]);
+    for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+      if (x + 1 < n) { sum += dist(at(x, y), at(x + 1, y)); cnt++; }
+      if (y + 1 < n) { sum += dist(at(x, y), at(x, y + 1)); cnt++; }
+    }
+    return cnt ? sum / cnt : 0;
+  }
+
+  function renderOnce(seed, theme, size) {
     const rng = mulberry32(hashSeed(String(seed)));
     const tname = theme && THEMES[theme] ? theme : THEME_NAMES[(rng() * THEME_NAMES.length) | 0];
     const c = document.createElement('canvas');
@@ -270,11 +288,26 @@ const Art = (() => {
       g.fillRect(rng() * size, rng() * size, 1.5, 1.5);
     }
     g.restore();
+    return { canvas: c, theme: tname };
+  }
+
+  function generate(seed, theme, size = SIZE) {
+    // reject low-contrast art: tiles must be tellable apart. Retries stay
+    // deterministic (seed-derived) so the same seed always yields the same art.
+    const MIN_CONTRAST = 28;   // mean adjacent-cell color delta (0..765)
+    let best = null, bestScore = -1;
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const r = renderOnce(attempt === 0 ? seed : `${seed}#${attempt}`, theme, size);
+      const score = boardContrast(r.canvas);
+      if (score > bestScore) { bestScore = score; best = r; }
+      if (score >= MIN_CONTRAST) break;
+    }
+    const c = best.canvas;
     // thumb
     const th = document.createElement('canvas');
     th.width = th.height = 160;
     th.getContext('2d').drawImage(c, 0, 0, 160, 160);
-    return { canvas: c, thumb: th.toDataURL('image/jpeg', .72), theme: tname };
+    return { canvas: c, thumb: th.toDataURL('image/jpeg', .72), theme: best.theme };
   }
 
   /** sample average color of a grid cell region -> '#rrggbb' */

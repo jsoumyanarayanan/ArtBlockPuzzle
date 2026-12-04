@@ -26,6 +26,14 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
+      - name: Stamp service-worker build id
+        # Give every deploy a unique SW BUILD so clients pick up fresh assets
+        # and the in-app "update ready" toast fires. No manual bumping needed.
+        run: |
+          BUILD_ID="${GITHUB_SHA::7}"
+          sed -i "s/const BUILD = '[^']*';/const BUILD = '${BUILD_ID}';/" base/game/web/sw.js
+          echo "Stamped SW BUILD = ${BUILD_ID}"
+          grep -n "const BUILD" base/game/web/sw.js
       - uses: actions/configure-pages@v5
         with:
           enablement: true

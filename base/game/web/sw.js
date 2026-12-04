@@ -6,7 +6,7 @@
    ========================================================================= */
 'use strict';
 
-const BUILD = '14';                 // bump this on every deploy
+const BUILD = '15';                 // CI stamps a unique id per deploy; this is the baseline
 const CACHE = 'abp-shell-' + BUILD;
 
 /* App shell — these URLs must match exactly what index.html requests
@@ -35,11 +35,13 @@ const SHELL = [
 ];
 
 self.addEventListener('install', e => {
+  // Note: no skipWaiting() here — a new SW waits so the client can offer an
+  // "update ready" refresh instead of swapping assets mid-game. A first-ever
+  // install still activates immediately (nothing is controlling the page).
   e.waitUntil(
     caches.open(CACHE)
       // addAll is atomic; use individual puts so one missing asset can't abort install
       .then(c => Promise.all(SHELL.map(u => c.add(u).catch(() => {}))))
-      .then(() => self.skipWaiting())
   );
 });
 
